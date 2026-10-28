@@ -2,6 +2,14 @@ package ai.sahu.heysahu.ui
 
 import ai.sahu.heysahu.BuildConfig
 import ai.sahu.heysahu.R
+import ai.sahu.heysahu.brain.BrainHelp
+import android.content.ClipData
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import kotlinx.coroutines.launch
 import ai.sahu.heysahu.core.DeviceProfile
 import ai.sahu.heysahu.core.SahuState
 import ai.sahu.heysahu.core.SahuViewModel
@@ -109,6 +117,8 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
             },
             onDebugCycle = vm::debugCycle,
         )
+        val brainHelp by vm.brainHelp.collectAsStateWithLifecycle()
+        brainHelp?.let { BrainHelpDialog(it, onDismiss = vm::dismissBrainHelp) }
         pendingMicAction?.let { action ->
             PermissionScreen(
                 onGranted = { pendingMicAction = null; action() },
@@ -116,6 +126,38 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
             )
         }
     }
+}
+
+@Composable
+private fun BrainHelpDialog(help: BrainHelp, onDismiss: () -> Unit) {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardBg,
+        title = { Text(help.title, color = TextPrimary) },
+        text = {
+            SelectionContainer {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(help.body, color = TextSecondary, fontSize = 14.sp)
+                    help.command?.let {
+                        Text(
+                            it, color = Cyan, fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Bg).padding(10.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            help.command?.let { cmd ->
+                TextButton(onClick = {
+                    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("adb command", cmd))) }
+                }) { Text("Copy command", color = Cyan) }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("OK", color = TextSecondary) } },
+    )
 }
 
 private fun hasMicPermission(context: Context) =

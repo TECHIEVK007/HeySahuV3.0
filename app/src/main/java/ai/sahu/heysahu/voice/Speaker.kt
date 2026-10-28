@@ -6,66 +6,125 @@ import android.os.Looper
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.util.Log
 import java.util.Locale
-import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 
-/** Placeholder voice output via Android TextToSpeech. Callbacks arrive on the main thread; [speak]'s onEnd always fires exactly once. */
+/**
+ * Placeholder voice output via Android TextToSpeech, fed sentence by sentence while the brain is still generating.
+ * Use from the main thread: [begin] → [enqueue]… → [finish]; [stop] cancels silently.
+ * Callbacks arrive on the main thread and onEnd fires exactly once per session (unless stopped).
+ */
 class Speaker(context: Context) {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var ready: Boolean? = null // null while the engine is still initializing
     private val tts: TextToSpeech
+    private var session: Session? = null
+    private var nextSessionId = 0
+
+    private class Session(val id: Int, val onStart: () -> Unit, val onWord: () -> Unit, val onEnd: (String?) -> Unit) {
+        var queued = 0
+        var done = 0
+        var started = false
+        var finished = false
+        var ended = false
+        val pending = HashMap<String, Int>() // utterance id → text length, for the watchdog
+    }
 
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
             ready = status == TextToSpeech.SUCCESS && tts.setLanguage(Locale.US) >= TextToSpeech.LANG_AVAILABLE
         }
-    }
-
-    /** onEnd(null) on success, onEnd(short message) on failure. onWord fires as each word starts, if the engine reports ranges. */
-    fun speak(text: String, onStart: () -> Unit, onWord: () -> Unit, onEnd: (String?) -> Unit) {
-        when (ready) {
-            null -> return onEnd("Voice still starting")
-            false -> return onEnd("No English TTS voice")
-            true -> Unit
-        }
-        val id = UUID.randomUUID().toString()
-        val done = AtomicBoolean(false)
-        val finish = { err: String? ->
-            if (done.compareAndSet(false, true)) main.post {
-                main.removeCallbacksAndMessages(id)
-                onEnd(err)
-            }
-        }
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {
-                if (utteranceId == id) main.post { if (!done.get()) onStart() }
+            override fun onStart(utteranceId: String?) = event(utteranceId) { s ->
+                if (!s.started) {
+                    s.started = true
+                    s.onStart()
+                }
+                armWatchdog(s)
             }
-            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
-                if (utteranceId == id) main.post { if (!done.get()) onWord() }
+            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) = event(utteranceId) { s ->
+                s.onWord()
+                armWatchdog(s)
             }
-            override fun onDone(utteranceId: String?) {
-                if (utteranceId == id) finish(null)
+            override fun onDone(utteranceId: String?) = event(utteranceId) { s ->
+                s.pending.remove(utteranceId)
+                s.done++
+                if (s.finished && s.done == s.queued) end(s, null) else armWatchdog(s)
             }
             @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                if (utteranceId == id) finish("Voice output failed")
-            }
-            override fun onError(utteranceId: String?, errorCode: Int) {
-                if (utteranceId == id) finish("Voice output failed ($errorCode)")
-            }
-            override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                if (utteranceId == id) finish(null)
-            }
+            override fun onError(utteranceId: String?) = event(utteranceId) { end(it, "Voice output failed") }
+            override fun onError(utteranceId: String?, errorCode: Int) = event(utteranceId) { end(it, "Voice output failed ($errorCode)") }
         })
-        // Watchdog: some engines never call back; don't let the state get stuck in Speaking.
-        main.postAtTime({ tts.stop(); finish(null) }, id, SystemClock.uptimeMillis() + 3_000 + 120L * text.length)
-        if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) finish("Voice output failed")
+    }
+
+    /** onEnd(null) after the last queued sentence finishes, or onEnd(short message) on failure. onWord fires per word if the engine reports ranges. */
+    fun begin(onStart: () -> Unit, onWord: () -> Unit, onEnd: (String?) -> Unit) {
+        stop()
+        session = Session(++nextSessionId, onStart, onWord, onEnd)
+    }
+
+    fun enqueue(text: String) {
+        val s = session ?: return
+        when (ready) {
+            null -> return end(s, "Voice still starting")
+            false -> return end(s, "No English TTS voice")
+            true -> Unit
+        }
+        val id = "${s.id}-${s.queued++}"
+        s.pending[id] = text.length
+        if (tts.speak(text, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) end(s, "Voice output failed") else armWatchdog(s)
+    }
+
+    /** No more sentences are coming. */
+    fun finish() {
+        val s = session ?: return
+        s.finished = true
+        if (s.done == s.queued) end(s, null)
+    }
+
+    /** Cancel without calling onEnd. */
+    fun stop() {
+        session?.ended = true
+        session = null
+        main.removeCallbacksAndMessages(WATCHDOG)
+        tts.stop()
     }
 
     fun shutdown() {
-        main.removeCallbacksAndMessages(null)
-        tts.stop()
+        stop()
         tts.shutdown()
+    }
+
+    private fun event(utteranceId: String?, block: (Session) -> Unit) {
+        main.post {
+            val s = session ?: return@post
+            if (utteranceId?.startsWith("${s.id}-") == true && !s.ended) block(s)
+        }
+    }
+
+    private fun end(s: Session, err: String?) {
+        if (s.ended) return
+        s.ended = true
+        if (session === s) session = null
+        main.removeCallbacksAndMessages(WATCHDOG)
+        if (err != null) tts.stop()
+        s.onEnd(err)
+    }
+
+    /** Some engines never call back; don't let the state get stuck in Speaking. Idle while waiting for the brain. */
+    private fun armWatchdog(s: Session) {
+        main.removeCallbacksAndMessages(WATCHDOG)
+        if (s.pending.isEmpty()) return
+        val budget = 3_000 + 120L * s.pending.values.sum()
+        main.postAtTime({
+            Log.w(TAG, "TTS watchdog fired")
+            tts.stop()
+            end(s, null)
+        }, WATCHDOG, SystemClock.uptimeMillis() + budget)
+    }
+
+    private companion object {
+        const val TAG = "SahuVoice"
+        val WATCHDOG = Any()
     }
 }

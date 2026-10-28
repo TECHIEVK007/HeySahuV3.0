@@ -9,7 +9,6 @@ object VoiceConfig {
     const val MAX_UTTERANCE_MS = 10_000
     /** After a wake word, give up if no speech starts within this time. */
     const val NO_SPEECH_TIMEOUT_MS = 5_000
-    const val THINKING_MS = 300L
     /** How long a recoverable error stays on screen before going back to wake listening. */
     const val ERROR_SHOW_MS = 2_000L
     /** How long a status-pill notice ("Didn't catch that") stays up. */

@@ -1,5 +1,6 @@
 package ai.sahu.heysahu.core
 
+import ai.sahu.heysahu.brain.BrainHelp
 import ai.sahu.heysahu.voice.VoiceConfig
 import ai.sahu.heysahu.wake.WakeDetection
 import androidx.lifecycle.ViewModel
@@ -33,6 +34,8 @@ object SahuBus {
     val notice = MutableStateFlow<String?>(null)
     /** Increments on every word TTS starts speaking; drives the robot's mouth. */
     val wordPulse = MutableStateFlow(0L)
+    /** Instructions the user must act on (e.g. push the model file); shown as a dialog until dismissed. */
+    val brainHelp = MutableStateFlow<BrainHelp?>(null)
 
     fun set(s: SahuState) {
         state.value = s
@@ -52,6 +55,11 @@ class SahuViewModel : ViewModel() {
     val lastWake: StateFlow<WakeDetection?> = SahuBus.lastWake.asStateFlow()
     val notice: StateFlow<String?> = SahuBus.notice.asStateFlow()
     val wordPulse: StateFlow<Long> = SahuBus.wordPulse.asStateFlow()
+    val brainHelp: StateFlow<BrainHelp?> = SahuBus.brainHelp.asStateFlow()
+
+    fun dismissBrainHelp() {
+        SahuBus.brainHelp.value = null
+    }
 
     init {
         viewModelScope.launch {

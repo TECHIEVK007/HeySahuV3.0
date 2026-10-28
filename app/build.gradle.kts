@@ -80,6 +80,8 @@ dependencies {
     // Official sherpa-onnx 2.0.1 AAR (GitHub release), onnxruntime statically linked.
     // sha256 07e042d97f3a6bd5b7fe74d4eef0513dc01a714b16c15a903250095aba43a575
     implementation(files("libs/sherpa-onnx-static-link-onnxruntime-2.0.1.aar"))
+    // On-device LLM runtime (arm64-v8a + x86_64 native code only).
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
 
