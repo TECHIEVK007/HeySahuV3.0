@@ -2,3 +2,6 @@
 gradlew text eol=lf
 *.bat text eol=crlf
 *.jar binary
+app/src/main/assets/** -text
+*.aar binary
+*.onnx binary

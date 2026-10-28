@@ -1,7 +1,11 @@
 package ai.sahu.heysahu.core
 
+import ai.sahu.heysahu.wake.WakeConfig
+import ai.sahu.heysahu.wake.WakeDetection
+import ai.sahu.heysahu.wake.WakeEvents
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +33,13 @@ class SahuViewModel : ViewModel() {
     /** Mic level 0..1. */
     val amplitude: StateFlow<Float> = _amplitude.asStateFlow()
 
+    val wakeRunning: StateFlow<Boolean> = WakeEvents.running.asStateFlow()
+
+    private val _lastWake = MutableStateFlow<WakeDetection?>(null)
+    val lastWake: StateFlow<WakeDetection?> = _lastWake.asStateFlow()
+
+    private var listeningTimeout: Job? = null
+
     init {
         // shortcut: fake mic level while Listening; replace with real level from voice/ when it exists.
         viewModelScope.launch {
@@ -37,6 +48,20 @@ class SahuViewModel : ViewModel() {
                 delay(90)
             }
         }
+        viewModelScope.launch {
+            WakeEvents.detections.collect { d ->
+                _lastWake.value = d
+                _caption.value = d.keyword.split('_').joinToString(" ") { it.lowercase().replaceFirstChar(Char::titlecase) }
+                setState(SahuState.Listening)
+                // No speech recognition yet: fall back to Idle if nothing follows.
+                listeningTimeout?.cancel()
+                listeningTimeout = launch {
+                    delay(WakeConfig.LISTENING_TIMEOUT_MS)
+                    if (_state.value == SahuState.Listening) setState(SahuState.Idle)
+                }
+            }
+        }
+        viewModelScope.launch { WakeEvents.errors.collect { setState(SahuState.Error(it)) } }
     }
 
     fun setState(s: SahuState) {

@@ -76,6 +76,10 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.core:core:1.18.0")
+    // Official sherpa-onnx 2.0.1 AAR (GitHub release), onnxruntime statically linked.
+    // sha256 07e042d97f3a6bd5b7fe74d4eef0513dc01a714b16c15a903250095aba43a575
+    implementation(files("libs/sherpa-onnx-static-link-onnxruntime-2.0.1.aar"))
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
 

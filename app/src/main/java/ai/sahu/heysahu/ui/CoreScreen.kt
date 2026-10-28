@@ -5,7 +5,23 @@ import ai.sahu.heysahu.R
 import ai.sahu.heysahu.core.DeviceProfile
 import ai.sahu.heysahu.core.SahuState
 import ai.sahu.heysahu.core.SahuViewModel
+import ai.sahu.heysahu.service.WakeService
+import ai.sahu.heysahu.wake.WakeDetection
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.text.format.DateFormat
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -79,9 +95,89 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val caption by vm.caption.collectAsStateWithLifecycle()
     val amplitude by vm.amplitude.collectAsStateWithLifecycle()
+    val wakeRunning by vm.wakeRunning.collectAsStateWithLifecycle()
+    val lastWake by vm.lastWake.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val profile = remember { if (BuildConfig.DEBUG) DeviceProfile.read(context) else null }
-    CoreContent(state, caption, amplitude, profile, onDebugCycle = vm::debugCycle)
+    var askPermissions by remember { mutableStateOf(false) }
+
+    CoreContent(
+        state, caption, amplitude, profile, wakeRunning, lastWake,
+        onMic = {
+            when {
+                wakeRunning -> WakeService.stop(context)
+                hasMicPermission(context) -> WakeService.start(context)
+                else -> askPermissions = true
+            }
+        },
+        onDebugCycle = vm::debugCycle,
+    )
+    if (askPermissions) PermissionScreen(
+        onGranted = { askPermissions = false; WakeService.start(context) },
+        onDismiss = { askPermissions = false },
+    )
+}
+
+private fun hasMicPermission(context: Context) =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+/** Explains why before the system dialogs. Notifications are optional; listening needs only the mic. */
+@Composable
+private fun PermissionScreen(onGranted: () -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var denied by remember { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        if (result[Manifest.permission.RECORD_AUDIO] == true) onGranted() else denied = true
+    }
+    BackHandler(onBack = onDismiss)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Bg)
+            .systemBarsPadding()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Column(Modifier.widthIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("Let Sahu hear you", color = Color.White, fontSize = 26.sp)
+            Text(
+                "Microphone: Sahu listens for “Hey Sahu” or “Sahana”. Detection runs entirely on this " +
+                    "phone. Audio is not recorded, stored, or sent anywhere.",
+                color = Color.White.copy(alpha = 0.8f), fontSize = 16.sp,
+            )
+            Text(
+                "Notifications: while Sahu is listening, a notification stays visible with a Stop button. " +
+                    "You can turn listening off from there or with the mic button at any time.",
+                color = Color.White.copy(alpha = 0.8f), fontSize = 16.sp,
+            )
+            if (denied) Text(
+                "Microphone access was denied. If Android doesn't ask again, allow it in Settings › Permissions.",
+                color = Red, fontSize = 14.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    val perms = buildList {
+                        add(Manifest.permission.RECORD_AUDIO)
+                        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    launcher.launch(perms.toTypedArray())
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Teal, contentColor = Bg),
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (denied) "Try again" else "Allow") }
+            if (denied) OutlinedButton(
+                onClick = {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                    )
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Open settings", color = Color.White) }
+            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Not now", color = TextDim) }
+        }
+    }
 }
 
 /** [profile] non-null shows the debug overlay (debug builds only). */
@@ -91,6 +187,9 @@ fun CoreContent(
     caption: String,
     amplitude: Float,
     profile: DeviceProfile?,
+    wakeRunning: Boolean,
+    lastWake: WakeDetection?,
+    onMic: () -> Unit,
     onDebugCycle: () -> Unit,
 ) {
     BoxWithConstraints(
@@ -113,7 +212,7 @@ fun CoreContent(
                     Text(clockText(), color = Color.White, fontSize = if (wide) 28.sp else 22.sp)
                     Text("${state.label} · on device", color = TextDim, fontSize = 12.sp)
                 }
-                if (profile != null) DebugPanel(profile, onDebugCycle)
+                if (profile != null) DebugPanel(profile, lastWake, onDebugCycle)
             }
             Spacer(Modifier.weight(1f))
             SahuCore(state, amplitude, Modifier.size(coreSize))
@@ -132,9 +231,12 @@ fun CoreContent(
                 IconButton(onClick = {}) {
                     Icon(painterResource(R.drawable.ic_memory), "Memory", tint = TextDim)
                 }
-                // Mic does nothing yet.
-                IconButton(onClick = {}) {
-                    Icon(painterResource(R.drawable.ic_mic), "Microphone", tint = Color.White)
+                IconButton(onClick = onMic) {
+                    Icon(
+                        painterResource(R.drawable.ic_mic),
+                        if (wakeRunning) "Stop listening for wake word" else "Start listening for wake word",
+                        tint = if (wakeRunning) Teal else TextDim,
+                    )
                 }
                 IconButton(onClick = {}) {
                     Icon(Icons.Outlined.Settings, "Settings", tint = TextDim)
@@ -145,7 +247,7 @@ fun CoreContent(
 }
 
 @Composable
-private fun DebugPanel(profile: DeviceProfile, onDebugCycle: () -> Unit) {
+private fun DebugPanel(profile: DeviceProfile, lastWake: WakeDetection?, onDebugCycle: () -> Unit) {
     Column(horizontalAlignment = Alignment.End) {
         val style = Modifier.padding(end = 4.dp)
         listOf(
@@ -153,7 +255,11 @@ private fun DebugPanel(profile: DeviceProfile, onDebugCycle: () -> Unit) {
             "%.1f GB · %s".format(profile.totalRamGb, profile.abi),
             "Android ${profile.androidRelease} (${profile.sdkInt})",
             "${profile.manufacturer} ${profile.model}",
-        ).forEach {
+            if (lastWake == null) "wake: —"
+            else "wake: ${lastWake.keyword} · %tT".format(lastWake.timeMillis),
+            // sherpa-onnx doesn't expose a confidence score; show the threshold that fired instead.
+            if (lastWake == null) "" else "score n/a · thr ${lastWake.threshold}",
+        ).filter { it.isNotEmpty() }.forEach {
             Text(it, color = TextDim, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, modifier = style)
         }
         TextButton(onClick = onDebugCycle) {
@@ -273,9 +379,15 @@ private val previewProfile = DeviceProfile(
 
 @Preview(name = "Phone 5in · 360dp", widthDp = 360, heightDp = 640)
 @Composable
-private fun PreviewPhone() =
-    CoreContent(SahuState.Speaking("Hi, I'm Sahu. Running fully on device."), "Hi, I'm Sahu.", 0f, previewProfile) {}
+private fun PreviewPhone() = CoreContent(
+    SahuState.Speaking("Hi, I'm Sahu. Running fully on device."), "Hi, I'm Sahu.", 0f, previewProfile,
+    wakeRunning = true, lastWake = WakeDetection("HEY_SAHU", listOf("▁HE", "Y", "▁SA", "H", "U"), 0.25f, 0L),
+    onMic = {}, onDebugCycle = {},
+)
 
 @Preview(name = "Tablet · 600dp", widthDp = 600, heightDp = 960)
 @Composable
-private fun PreviewTablet() = CoreContent(SahuState.Thinking, "What's on my calendar today?", 0f, previewProfile) {}
+private fun PreviewTablet() = CoreContent(
+    SahuState.Thinking, "What's on my calendar today?", 0f, previewProfile,
+    wakeRunning = false, lastWake = null, onMic = {}, onDebugCycle = {},
+)
