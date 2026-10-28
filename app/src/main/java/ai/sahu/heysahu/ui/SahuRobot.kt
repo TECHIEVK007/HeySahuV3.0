@@ -1,0 +1,172 @@
+package ai.sahu.heysahu.ui
+
+import ai.sahu.heysahu.R
+import ai.sahu.heysahu.core.SahuState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.sin
+import kotlin.random.Random
+
+// The blank visor inside sahu_robot.webp, as fractions of the 1024 px image (measured from the PNG).
+private val VISOR = Rect(left = 0.267f, top = 0.175f, right = 0.730f, bottom = 0.477f)
+private const val FLOAT_PERIOD_S = 3f
+
+/** The robot with a Compose-drawn face, floating over a state-colored glow. Square; size it with [modifier]. */
+@Composable
+fun SahuRobot(state: SahuState, modifier: Modifier = Modifier) {
+    val glow by animateColorAsState(state.glowColor, tween(700), label = "glow")
+    // Expressions cross-fade by weight, so state changes morph instead of snapping.
+    val idleW by animateFloatAsState(if (state == SahuState.Idle) 1f else 0f, tween(350), label = "idle")
+    val listenW by animateFloatAsState(if (state == SahuState.Listening) 1f else 0f, tween(350), label = "listen")
+    val thinkW by animateFloatAsState(if (state == SahuState.Thinking) 1f else 0f, tween(350), label = "think")
+    val speakW by animateFloatAsState(if (state is SahuState.Speaking) 1f else 0f, tween(350), label = "speak")
+    val errorW by animateFloatAsState(if (state is SahuState.Error) 1f else 0f, tween(350), label = "error")
+
+    var time by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val start = withFrameNanos { it }
+        while (true) withFrameNanos { time = (it - start) / 1_000_000_000f }
+    }
+    val blink = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(Random.nextLong(3_000, 5_001))
+            blink.animateTo(1f, tween(90))
+            blink.animateTo(0f, tween(140))
+        }
+    }
+    val floatPx = with(LocalDensity.current) { 6.dp.toPx() }
+    val bob = { sin(time * 2f * PI.toFloat() / FLOAT_PERIOD_S) } // -1..1
+
+    Box(modifier.aspectRatio(1f)) {
+        Canvas(Modifier.matchParentSize()) {
+            // Faint halo behind the robot, as in the mockup.
+            drawCircle(
+                Brush.radialGradient(listOf(Color.White.copy(alpha = 0.05f), Color.Transparent), center, size.minDimension * 0.5f),
+                radius = size.minDimension * 0.5f,
+            )
+            // Glow ellipse under the robot; tightens as the robot rises.
+            val b = bob()
+            val w = size.width * 0.72f * (1f + 0.06f * b)
+            val c = Offset(size.width / 2, size.height * 0.93f)
+            withTransform({ scale(1f, 0.14f, pivot = c) }) {
+                drawCircle(
+                    Brush.radialGradient(
+                        listOf(Color.White.copy(alpha = 0.55f), glow.copy(alpha = 0.85f), glow.copy(alpha = 0.25f), Color.Transparent),
+                        c, w / 2,
+                    ),
+                    radius = w / 2, center = c,
+                )
+            }
+        }
+        Box(Modifier.matchParentSize().graphicsLayer { translationY = bob() * floatPx }) {
+            Image(painterResource(R.drawable.sahu_robot), contentDescription = "Sahu", modifier = Modifier.matchParentSize())
+            Canvas(Modifier.matchParentSize()) {
+                val v = Rect(VISOR.left * size.width, VISOR.top * size.height, VISOR.right * size.width, VISOR.bottom * size.height)
+                drawFace(v, time, blink.value, idleW, listenW, thinkW, speakW, errorW)
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawFace(
+    v: Rect, t: Float, blink: Float,
+    idleW: Float, listenW: Float, thinkW: Float, speakW: Float, errorW: Float,
+) {
+    val ew = v.width * 0.17f // eye width
+    val stroke = v.width * 0.032f
+    val eyeY = v.top + v.height * 0.44f
+    val mouthY = v.top + v.height * 0.72f
+    val eyes = listOf(v.center.x - v.width * 0.21f, v.center.x + v.width * 0.21f)
+
+    // Idle: smiling ∩ eyes that blink, small smile. Speaking keeps the eyes, no blink.
+    val arcW = idleW + speakW
+    if (arcW > 0.01f) {
+        val lift = 1f - blink * idleW / max(arcW, 0.01f)
+        eyes.forEach { x ->
+            glowStroke(Path().apply {
+                moveTo(x - ew / 2, eyeY + ew * 0.12f)
+                quadraticTo(x, eyeY - ew * 0.5f * lift, x + ew / 2, eyeY + ew * 0.12f)
+            }, Cyan, stroke, arcW)
+        }
+    }
+    if (idleW > 0.01f) glowStroke(Path().apply {
+        moveTo(v.center.x - v.width * 0.05f, mouthY)
+        quadraticTo(v.center.x, mouthY + v.width * 0.045f, v.center.x + v.width * 0.05f, mouthY)
+    }, Cyan, stroke * 0.85f, idleW)
+
+    // Listening: wide oval eyes, little "o" mouth.
+    if (listenW > 0.01f) {
+        eyes.forEach { x -> glowOval(Offset(x, eyeY), Size(ew * 0.6f, ew * 0.95f), Cyan, listenW) }
+        glowStroke(Path().apply { addOval(Rect(Offset(v.center.x, mouthY), v.width * 0.025f)) }, Cyan, stroke * 0.8f, listenW)
+    }
+
+    // Thinking: eyes glance up, three bouncing dots.
+    if (thinkW > 0.01f) {
+        eyes.forEach { x -> glowOval(Offset(x + ew * 0.1f, eyeY - v.height * 0.1f), Size(ew * 0.45f, ew * 0.6f), Cyan, thinkW) }
+        for (i in 0 until 3) {
+            val hop = max(0f, sin(t * 6f - i * 0.9f)) * v.height * 0.05f
+            glowOval(Offset(v.center.x + (i - 1) * v.width * 0.065f, mouthY - hop), Size(stroke * 1.3f, stroke * 1.3f), Cyan, thinkW)
+        }
+    }
+
+    // Speaking: mouth opens with the level. shortcut: fake level; feed TTS output level when an offline voice exists.
+    if (speakW > 0.01f) {
+        val level = abs(sin(t * 11f) * 0.7f + sin(t * 17.3f) * 0.3f)
+        glowOval(Offset(v.center.x, mouthY), Size(v.width * 0.12f, v.width * (0.015f + 0.07f * level)), Cyan, speakW)
+    }
+
+    // Error: flat eyes, slight frown.
+    if (errorW > 0.01f) {
+        eyes.forEach { x ->
+            glowStroke(Path().apply { moveTo(x - ew * 0.4f, eyeY); lineTo(x + ew * 0.4f, eyeY) }, Red, stroke, errorW)
+        }
+        glowStroke(Path().apply {
+            moveTo(v.center.x - v.width * 0.05f, mouthY + v.width * 0.02f)
+            quadraticTo(v.center.x, mouthY - v.width * 0.02f, v.center.x + v.width * 0.05f, mouthY + v.width * 0.02f)
+        }, Red, stroke * 0.85f, errorW)
+    }
+}
+
+private fun DrawScope.glowStroke(path: Path, color: Color, width: Float, alpha: Float) {
+    drawPath(path, color.copy(alpha = 0.22f * alpha), style = Stroke(width * 3.2f, cap = StrokeCap.Round))
+    drawPath(path, color.copy(alpha = alpha), style = Stroke(width, cap = StrokeCap.Round))
+}
+
+private fun DrawScope.glowOval(center: Offset, size: Size, color: Color, alpha: Float) {
+    val halo = Size(size.width * 1.9f, size.height * 1.6f)
+    drawOval(color.copy(alpha = 0.18f * alpha), Offset(center.x - halo.width / 2, center.y - halo.height / 2), halo)
+    drawOval(color.copy(alpha = alpha), Offset(center.x - size.width / 2, center.y - size.height / 2), size)
+}

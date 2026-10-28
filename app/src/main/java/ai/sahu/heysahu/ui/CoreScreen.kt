@@ -14,81 +14,74 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
-import androidx.core.content.ContextCompat
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.delay
-import java.util.Date
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
 
-private val Bg = Color(0xFF0B0D12)
-private val Teal = Color(0xFF5DCAA5)
-private val Blue = Color(0xFF85B7EB)
-private val Violet = Color(0xFFAFA9EC)
-private val Coral = Color(0xFFF0997B)
-private val Red = Color(0xFFE5676A)
-private val TextDim = Color(0x80FFFFFF)
+enum class Tab { Home, Chats, You }
 
-private const val RINGS = 5
-private const val SEGMENTS = 120
+private val SahuColors = darkColorScheme(primary = Cyan, background = Bg, surface = CardBg, onSurface = TextPrimary)
 
 @Composable
 fun CoreScreen(vm: SahuViewModel = viewModel()) {
@@ -100,22 +93,26 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
     val context = LocalContext.current
     val profile = remember { if (BuildConfig.DEBUG) DeviceProfile.read(context) else null }
     var askPermissions by remember { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf(Tab.Home) }
 
-    CoreContent(
-        state, caption, amplitude, profile, wakeRunning, lastWake,
-        onMic = {
-            when {
-                wakeRunning -> WakeService.stop(context)
-                hasMicPermission(context) -> WakeService.start(context)
-                else -> askPermissions = true
-            }
-        },
-        onDebugCycle = vm::debugCycle,
-    )
-    if (askPermissions) PermissionScreen(
-        onGranted = { askPermissions = false; WakeService.start(context) },
-        onDismiss = { askPermissions = false },
-    )
+    MaterialTheme(colorScheme = SahuColors) {
+        CoreContent(
+            state, caption, amplitude, profile, wakeRunning, lastWake, tab,
+            onTab = { tab = it },
+            onMic = {
+                when {
+                    wakeRunning -> WakeService.stop(context)
+                    hasMicPermission(context) -> WakeService.start(context)
+                    else -> askPermissions = true
+                }
+            },
+            onDebugCycle = vm::debugCycle,
+        )
+        if (askPermissions) PermissionScreen(
+            onGranted = { askPermissions = false; WakeService.start(context) },
+            onDismiss = { askPermissions = false },
+        )
+    }
 }
 
 private fun hasMicPermission(context: Context) =
@@ -164,7 +161,7 @@ private fun PermissionScreen(onGranted: () -> Unit, onDismiss: () -> Unit) {
                     }
                     launcher.launch(perms.toTypedArray())
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Teal, contentColor = Bg),
+                colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Bg),
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(if (denied) "Try again" else "Allow") }
             if (denied) OutlinedButton(
@@ -180,7 +177,7 @@ private fun PermissionScreen(onGranted: () -> Unit, onDismiss: () -> Unit) {
     }
 }
 
-/** [profile] non-null shows the debug overlay (debug builds only). */
+/** [profile] non-null shows the debug menu (debug builds only). */
 @Composable
 fun CoreContent(
     state: SahuState,
@@ -189,186 +186,124 @@ fun CoreContent(
     profile: DeviceProfile?,
     wakeRunning: Boolean,
     lastWake: WakeDetection?,
+    tab: Tab,
+    onTab: (Tab) -> Unit,
     onMic: () -> Unit,
     onDebugCycle: () -> Unit,
 ) {
-    BoxWithConstraints(
+    Column(Modifier.fillMaxSize().background(Bg)) {
+        Column(Modifier.weight(1f).statusBarsPadding()) {
+            TopBar(profile, lastWake, onDebugCycle)
+            when (tab) {
+                Tab.Home -> HomeContent(state, caption, amplitude, wakeRunning, onMic)
+                Tab.Chats -> PlaceholderScreen("Chats")
+                Tab.You -> PlaceholderScreen("You")
+            }
+        }
+        BottomNav(tab, onTab)
+    }
+}
+
+@Composable
+private fun TopBar(profile: DeviceProfile?, lastWake: WakeDetection?, onDebugCycle: () -> Unit) {
+    Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp)) {
+        Text(
+            buildAnnotatedString {
+                append("Hey")
+                withStyle(SpanStyle(color = Cyan)) { append("Sahu") }
+            },
+            color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.align(Alignment.Center),
+        )
+        if (profile != null) DebugMenu(profile, lastWake, onDebugCycle, Modifier.align(Alignment.CenterStart))
+        // Placeholder: no settings screen yet.
+        IconButton(onClick = {}, modifier = Modifier.align(Alignment.CenterEnd)) {
+            Icon(Icons.Outlined.Settings, "Settings", tint = TextSecondary, modifier = Modifier.size(22.dp))
+        }
+    }
+}
+
+/** Debug builds only; collapsed so it doesn't cover the design. */
+@Composable
+private fun DebugMenu(profile: DeviceProfile, lastWake: WakeDetection?, onDebugCycle: () -> Unit, modifier: Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        TextButton(onClick = { open = true }) {
+            Text("dbg", color = TextDim, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = CardBg) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                listOf(
+                    "${profile.tier}",
+                    "%.1f GB · %s".format(profile.totalRamGb, profile.abi),
+                    "Android ${profile.androidRelease} (${profile.sdkInt})",
+                    "${profile.manufacturer} ${profile.model}",
+                    if (lastWake == null) "wake: —" else "wake: ${lastWake.keyword} · %tT".format(lastWake.timeMillis),
+                    // sherpa-onnx doesn't expose a confidence score; show the threshold that fired instead.
+                    if (lastWake == null) "" else "score n/a · thr ${lastWake.threshold}",
+                ).filter { it.isNotEmpty() }.forEach {
+                    Text(it, color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+                }
+                TextButton(onClick = onDebugCycle) {
+                    Text("cycle state ▸", color = Cyan, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomNav(tab: Tab, onTab: (Tab) -> Unit) {
+    Row(
         Modifier
-            .fillMaxSize()
-            .background(Bg)
-            .systemBarsPadding()
+            .fillMaxWidth()
+            .background(NavBg)
+            .drawBehind { drawLine(CardOutline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
+            .navigationBarsPadding()
+            .height(64.dp),
     ) {
-        val wide = maxWidth >= 600.dp
-        // Core scales with the screen: ~78% of width on phones, capped by height and on tablets.
-        val coreSize = min(min(maxWidth * 0.78f, maxHeight * 0.5f), 440.dp)
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = if (wide) 40.dp else 20.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f)) {
-                    Text(clockText(), color = Color.White, fontSize = if (wide) 28.sp else 22.sp)
-                    Text("${state.label} · on device", color = TextDim, fontSize = 12.sp)
-                }
-                if (profile != null) DebugPanel(profile, lastWake, onDebugCycle)
-            }
-            Spacer(Modifier.weight(1f))
-            SahuCore(state, amplitude, Modifier.size(coreSize))
-            Spacer(Modifier.height(24.dp))
-            Text(
-                caption,
-                color = Color.White.copy(alpha = 0.85f),
-                fontSize = if (wide) 20.sp else 16.sp,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 520.dp),
-            )
-            Spacer(Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(if (wide) 64.dp else 40.dp)) {
-                IconButton(onClick = {}) {
-                    Icon(painterResource(R.drawable.ic_memory), "Memory", tint = TextDim)
-                }
-                IconButton(onClick = onMic) {
-                    Icon(
-                        painterResource(R.drawable.ic_mic),
-                        if (wakeRunning) "Stop listening for wake word" else "Start listening for wake word",
-                        tint = if (wakeRunning) Teal else TextDim,
-                    )
-                }
-                IconButton(onClick = {}) {
-                    Icon(Icons.Outlined.Settings, "Settings", tint = TextDim)
-                }
+        Tab.entries.forEach { t ->
+            val selected = t == tab
+            val tint = if (selected) Cyan else TextDim
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+                    .selectable(selected = selected, role = Role.Tab, onClick = { onTab(t) }),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(t.icon(selected), null, tint = tint, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.height(3.dp))
+                Text(t.name, color = tint, fontSize = 11.sp)
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    Modifier
+                        .width(22.dp)
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(if (selected) Cyan else Color.Transparent)
+                )
             }
         }
     }
 }
 
 @Composable
-private fun DebugPanel(profile: DeviceProfile, lastWake: WakeDetection?, onDebugCycle: () -> Unit) {
-    Column(horizontalAlignment = Alignment.End) {
-        val style = Modifier.padding(end = 4.dp)
-        listOf(
-            "${profile.tier}",
-            "%.1f GB · %s".format(profile.totalRamGb, profile.abi),
-            "Android ${profile.androidRelease} (${profile.sdkInt})",
-            "${profile.manufacturer} ${profile.model}",
-            if (lastWake == null) "wake: —"
-            else "wake: ${lastWake.keyword} · %tT".format(lastWake.timeMillis),
-            // sherpa-onnx doesn't expose a confidence score; show the threshold that fired instead.
-            if (lastWake == null) "" else "score n/a · thr ${lastWake.threshold}",
-        ).filter { it.isNotEmpty() }.forEach {
-            Text(it, color = TextDim, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, modifier = style)
-        }
-        TextButton(onClick = onDebugCycle) {
-            Text("cycle state ▸", color = Teal, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-        }
-    }
+private fun Tab.icon(selected: Boolean): Painter = when (this) {
+    Tab.Home -> rememberVectorPainter(if (selected) Icons.Filled.Home else Icons.Outlined.Home)
+    Tab.Chats -> painterResource(R.drawable.ic_chat)
+    Tab.You -> rememberVectorPainter(Icons.Outlined.Person)
 }
 
 @Composable
-private fun clockText(): String {
-    val context = LocalContext.current
-    val fmt = remember { DateFormat.getTimeFormat(context) } // respects the user's 12/24h setting
-    var text by remember { mutableStateOf(fmt.format(Date())) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1000 - System.currentTimeMillis() % 1000)
-            text = fmt.format(Date())
+private fun PlaceholderScreen(title: String) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title, color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Text("Coming soon", color = TextDim, fontSize = 15.sp)
         }
-    }
-    return text
-}
-
-private val SahuState.label: String
-    get() = when (this) {
-        SahuState.Idle -> "idle"
-        SahuState.Listening -> "listening"
-        SahuState.Thinking -> "thinking"
-        is SahuState.Speaking -> "speaking"
-        is SahuState.Error -> "error"
-    }
-
-private val SahuState.color: Color
-    get() = when (this) {
-        SahuState.Idle -> Teal
-        SahuState.Listening -> Blue
-        SahuState.Thinking -> Violet
-        is SahuState.Speaking -> Coral
-        is SahuState.Error -> Red
-    }
-
-/** The "Sahu Core": 5 distorted concentric rings + center dot, redrawn every frame. */
-@Composable
-fun SahuCore(state: SahuState, amplitude: Float, modifier: Modifier = Modifier) {
-    val color by animateColorAsState(state.color, tween(700), label = "color")
-    // Each state's motion has its own weight; cross-fading weights morphs the shape smoothly.
-    val idleW by animateFloatAsState(if (state == SahuState.Idle || state is SahuState.Error) 1f else 0f, tween(800), label = "idle")
-    val listenW by animateFloatAsState(if (state == SahuState.Listening) 1f else 0f, tween(800), label = "listen")
-    val thinkW by animateFloatAsState(if (state == SahuState.Thinking) 1f else 0f, tween(800), label = "think")
-    val speakW by animateFloatAsState(if (state is SahuState.Speaking) 1f else 0f, tween(800), label = "speak")
-    val amp by animateFloatAsState(amplitude, spring(stiffness = Spring.StiffnessMediumLow), label = "amp")
-
-    var time by remember { mutableFloatStateOf(0f) }
-    var spin by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
-        var last = 0L
-        while (true) withFrameNanos { now ->
-            if (last != 0L) {
-                val dt = (now - last) / 1_000_000_000f
-                time += dt
-                spin += dt * thinkW * 1.8f // integrate so rotation never jumps when the weight changes
-            }
-            last = now
-        }
-    }
-    val path = remember { Path() }
-
-    // State reads happen inside the draw lambda, so frames only redraw, never recompose.
-    Canvas(modifier) {
-        val t = time
-        val c = center
-        val base = size.minDimension / 2f
-
-        drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.16f), Color.Transparent), c, base), base, c)
-
-        // Listening: ripples expanding outward, stronger with louder input.
-        if (listenW > 0.01f) for (j in 0 until 3) {
-            val p = (t * 0.55f + j / 3f) % 1f
-            drawCircle(
-                color.copy(alpha = (1f - p) * listenW * (0.15f + 0.5f * amp)),
-                radius = base * (0.3f + 0.7f * p),
-                center = c,
-                style = Stroke(1.dp.toPx()),
-            )
-        }
-
-        for (i in 0 until RINGS) {
-            val r0 = base * (0.3f + 0.14f * i)
-            val dir = if (i % 2 == 0) 1f else -1f
-            val rot = spin * dir * (1f + 0.35f * i)
-            val pulse = abs(sin(t * 7f - i * 0.7f))
-            path.reset()
-            for (k in 0..SEGMENTS) {
-                val a = k * (2f * PI.toFloat() / SEGMENTS)
-                var d = 0.02f * sin(3f * a + t * 0.6f + i)                       // always-on organic wobble
-                d += idleW * 0.035f * sin(t * 1.2f - i * 0.45f)                  // slow breathing
-                d += listenW * amp * 0.11f * sin(5f * a + t * 5f - i * 1.1f)     // amplitude ripples
-                d += thinkW * 0.06f * sin(3f * (a + rot) + i)                    // counter-rotating lobes
-                d += speakW * pulse * 0.09f * sin(10f * a + t * 12f * dir)       // fast waveform pulses
-                val r = r0 * (1f + d)
-                val x = c.x + r * cos(a)
-                val y = c.y + r * sin(a)
-                if (k == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            path.close()
-            drawPath(path, color.copy(alpha = 0.95f - i * 0.15f), style = Stroke((2.4f - i * 0.3f).dp.toPx()))
-        }
-
-        val dot = 1f + idleW * 0.2f * sin(t * 1.2f) + listenW * amp * 0.6f + speakW * abs(sin(t * 7f)) * 0.5f
-        drawCircle(color, radius = base * 0.06f * dot, center = c)
     }
 }
 
@@ -377,17 +312,22 @@ private val previewProfile = DeviceProfile(
     androidRelease = "14", sdkInt = 34, manufacturer = "Google", model = "Pixel 8",
 )
 
+@Composable
+private fun HomePreview(state: SahuState, caption: String = "") = MaterialTheme(colorScheme = SahuColors) {
+    CoreContent(
+        state, caption, 0f, previewProfile, wakeRunning = false, lastWake = null, tab = Tab.Home,
+        onTab = {}, onMic = {}, onDebugCycle = {},
+    )
+}
+
 @Preview(name = "Phone 5in · 360dp", widthDp = 360, heightDp = 640)
 @Composable
-private fun PreviewPhone() = CoreContent(
-    SahuState.Speaking("Hi, I'm Sahu. Running fully on device."), "Hi, I'm Sahu.", 0f, previewProfile,
-    wakeRunning = true, lastWake = WakeDetection("HEY_SAHU", listOf("▁HE", "Y", "▁SA", "H", "U"), 0.25f, 0L),
-    onMic = {}, onDebugCycle = {},
-)
+private fun PreviewPhone() = HomePreview(SahuState.Idle)
+
+@Preview(name = "Phone 6.8in · 412dp", widthDp = 412, heightDp = 915)
+@Composable
+private fun PreviewLargePhone() = HomePreview(SahuState.Listening, "Set a timer for ten minutes")
 
 @Preview(name = "Tablet · 600dp", widthDp = 600, heightDp = 960)
 @Composable
-private fun PreviewTablet() = CoreContent(
-    SahuState.Thinking, "What's on my calendar today?", 0f, previewProfile,
-    wakeRunning = false, lastWake = null, onMic = {}, onDebugCycle = {},
-)
+private fun PreviewTablet() = HomePreview(SahuState.Thinking, "What’s on my calendar today?")
