@@ -1,8 +1,9 @@
 package ai.sahu.heysahu.service
 
 import ai.sahu.heysahu.R
-import ai.sahu.heysahu.wake.SherpaWakeEngine
-import ai.sahu.heysahu.wake.WakeEvents
+import ai.sahu.heysahu.core.SahuBus
+import ai.sahu.heysahu.core.SahuState
+import ai.sahu.heysahu.voice.VoicePipeline
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -22,11 +23,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
 /**
- * Microphone foreground service for wake-word spotting.
+ * Microphone foreground service running the voice pipeline (wake word → ASR → reply).
  * Android 14+ only allows a microphone FGS to start while the app is visible, so only the UI starts it.
  */
 class WakeService : Service() {
-    private val engine by lazy { SherpaWakeEngine(applicationContext) }
+    private var pipeline: VoicePipeline? = null
 
     override fun onBind(intent: Intent?) = null
 
@@ -47,24 +48,28 @@ class WakeService : Service() {
             }
         } catch (e: Exception) { // e.g. started while the app wasn't visible on Android 14+
             Log.w(TAG, "startForeground refused", e)
-            WakeEvents.errors.tryEmit("Can't start listening right now")
+            SahuBus.set(SahuState.Error("Can't start listening right now"))
             stopSelf()
             return START_NOT_STICKY
         }
-        if (!WakeEvents.running.value) {
-            WakeEvents.running.value = true
-            engine.start(
-                onWake = { vibrate(); WakeEvents.detections.tryEmit(it) },
-                onError = { WakeEvents.errors.tryEmit(it); stopSelf() },
-            )
+        if (pipeline == null) {
+            SahuBus.wakeRunning.value = true
+            pipeline = VoicePipeline(
+                applicationContext,
+                onWake = { vibrate(); SahuBus.lastWake.value = it },
+                onFatal = { SahuBus.set(SahuState.Error(it)); stopSelf() },
+            ).also { it.start() }
         }
         // Not sticky: a system restart would be a background start, which Android 14+ forbids for the mic.
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        engine.stop()
-        WakeEvents.running.value = false
+        pipeline?.stop()
+        pipeline = null
+        SahuBus.wakeRunning.value = false
+        SahuBus.amplitude.value = 0f
+        if (SahuBus.state.value !is SahuState.Error) SahuBus.set(SahuState.Idle)
         super.onDestroy()
     }
 

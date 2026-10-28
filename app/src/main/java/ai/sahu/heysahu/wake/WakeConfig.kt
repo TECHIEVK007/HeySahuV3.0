@@ -18,10 +18,6 @@ object WakeConfig {
     const val MAX_ACTIVE_PATHS = 4
     const val NUM_THREADS = 1
 
-    /** Back to Idle if nothing follows a wake word within this time. */
-    const val LISTENING_TIMEOUT_MS = 5_000L
-
-    const val SAMPLE_RATE = 16_000
     const val MODEL_DIR = "kws"
     const val KEYWORDS_FILE = "$MODEL_DIR/keywords.txt"
 
