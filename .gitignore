@@ -1,0 +1,22 @@
+# Build
+.gradle/
+build/
+*/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Secrets / machine-local — never commit
+local.properties
+*.jks
+*.keystore
+keystore.properties
+*.p12
+*.pem
