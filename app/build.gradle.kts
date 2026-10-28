@@ -38,7 +38,6 @@ android {
         }
         release {
             isMinifyEnabled = false
-            // Without keystore.properties the release bundle is built unsigned (Play will reject it).
             signingConfig = signingConfigs.findByName("release")
         }
     }
@@ -52,6 +51,21 @@ android {
         buildConfig = true
     }
 }
+
+// Refuse to produce an unsigned release; only release tasks run this, so debug builds don't need a keystore.
+val checkReleaseSigning = tasks.register("checkReleaseSigning") {
+    val missing = !keystoreFile.exists()
+    val path = keystoreFile.path
+    doLast {
+        if (missing) throw GradleException(
+            "Release signing: $path is missing, refusing to build an unsigned release.\n" +
+                "1) keytool -genkeypair -v -keystore heysahu-upload.jks -alias heysahu -keyalg RSA -keysize 4096 -validity 10000\n" +
+                "2) Create keystore.properties with storeFile, storePassword, keyAlias, keyPassword (it is gitignored)."
+        )
+    }
+}
+tasks.matching { it.name == "signReleaseBundle" || it.name == "packageRelease" }
+    .configureEach { dependsOn(checkReleaseSigning) }
 
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2026.06.01")
