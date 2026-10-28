@@ -12,7 +12,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -67,7 +67,18 @@ import kotlin.math.sin
 private val ContentMaxWidth = 520.dp
 
 @Composable
-fun HomeContent(state: SahuState, caption: String, amplitude: Float, wakeRunning: Boolean, onMic: () -> Unit) {
+fun HomeContent(
+    state: SahuState,
+    caption: String,
+    amplitude: Float,
+    wakeRunning: Boolean,
+    notice: String?,
+    wordPulse: Long,
+    onTalk: () -> Unit,
+    onToggleWake: () -> Unit,
+) {
+    // Real mic level; only meaningful while the mic is open (it's 0 otherwise).
+    val level by animateFloatAsState(amplitude, label = "level")
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
         val short = maxHeight < 560.dp
@@ -77,7 +88,7 @@ fun HomeContent(state: SahuState, caption: String, amplitude: Float, wakeRunning
         ) {
             // The robot takes whatever height is left, so small screens shrink it rather than clip the controls.
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                SahuRobot(state, Modifier.size(min(min(maxWidth * if (wide) 0.7f else 0.74f, maxHeight), if (wide) 460.dp else 380.dp)))
+                SahuRobot(state, level, wordPulse, Modifier.size(min(min(maxWidth * if (wide) 0.7f else 0.74f, maxHeight), if (wide) 460.dp else 380.dp)))
             }
             Text(
                 buildAnnotatedString {
@@ -97,22 +108,23 @@ fun HomeContent(state: SahuState, caption: String, amplitude: Float, wakeRunning
                 maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = ContentMaxWidth),
             )
             Spacer(Modifier.height(if (short) 10.dp else 16.dp))
-            StatusPill(state, wakeRunning)
+            StatusPill(state, wakeRunning, notice)
             Spacer(Modifier.height(if (short) 12.dp else 20.dp))
             Row(Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ActionCard(rememberVectorPainter(Icons.Outlined.DateRange), Cyan, "Plan my day", Modifier.weight(1f))
                 ActionCard(painterResource(R.drawable.ic_chat), Amber, "Let’s talk", Modifier.weight(1f))
             }
             Spacer(Modifier.height(if (short) 12.dp else 20.dp))
-            MicRow(wakeRunning, amplitude, onMic)
+            MicRow(wakeRunning, level, onTalk, onToggleWake)
             Spacer(Modifier.height(12.dp))
         }
     }
 }
 
 @Composable
-private fun StatusPill(state: SahuState, wakeRunning: Boolean) {
+private fun StatusPill(state: SahuState, wakeRunning: Boolean, notice: String?) {
     val (dot, text) = when (state) {
+        SahuState.Idle if notice != null -> Amber to notice
         SahuState.Idle -> Cyan to if (wakeRunning) "Listening for “Hey Sahu”" else "Ready when you are"
         SahuState.Listening -> Blue to "Listening…"
         SahuState.Thinking -> Violet to "Thinking…"
@@ -156,8 +168,7 @@ private fun ActionCard(icon: Painter, tint: Color, label: String, modifier: Modi
 }
 
 @Composable
-private fun MicRow(wakeRunning: Boolean, amplitude: Float, onMic: () -> Unit) {
-    val level by animateFloatAsState(if (wakeRunning) amplitude else 0f, label = "level")
+private fun MicRow(wakeRunning: Boolean, level: Float, onTalk: () -> Unit, onToggleWake: () -> Unit) {
     val phase by rememberInfiniteTransition(label = "wave").animateFloat(
         0f, 2f * PI.toFloat(), infiniteRepeatable(tween(1_800, easing = LinearEasing), RepeatMode.Restart), label = "phase",
     )
@@ -166,7 +177,7 @@ private fun MicRow(wakeRunning: Boolean, amplitude: Float, onMic: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Waveform(phase, level, towardCenterIsEnd = true)
                 Spacer(Modifier.width(8.dp))
-                MicButton(wakeRunning, onMic)
+                MicButton(wakeRunning, onTalk, onToggleWake)
                 Spacer(Modifier.width(8.dp))
                 Waveform(phase, level, towardCenterIsEnd = false)
             }
@@ -184,12 +195,16 @@ private fun MicRow(wakeRunning: Boolean, amplitude: Float, onMic: () -> Unit) {
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text(if (wakeRunning) "Listening · tap to stop" else "Tap to talk", color = TextDim, fontSize = 12.sp)
+        // Tap = talk now; long-press toggles the wake word (no room for another control in the layout).
+        Text(
+            if (wakeRunning) "Tap to talk · hold to stop “Hey Sahu”" else "Tap to talk · hold for “Hey Sahu”",
+            color = TextDim, fontSize = 12.sp,
+        )
     }
 }
 
 @Composable
-private fun MicButton(wakeRunning: Boolean, onClick: () -> Unit) {
+private fun MicButton(wakeRunning: Boolean, onTalk: () -> Unit, onToggleWake: () -> Unit) {
     val ring = if (wakeRunning) Cyan else Cyan.copy(alpha = 0.75f)
     Box(
         Modifier
@@ -203,8 +218,14 @@ private fun MicButton(wakeRunning: Boolean, onClick: () -> Unit) {
             .clip(CircleShape)
             .background(Color(0xFF0F181E))
             .border(2.dp, ring, CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = if (wakeRunning) "Stop listening for wake word" else "Start listening for wake word" },
+            .combinedClickable(
+                role = Role.Button,
+                onClickLabel = "Talk to Sahu",
+                onLongClickLabel = if (wakeRunning) "Stop listening for Hey Sahu" else "Listen for Hey Sahu",
+                onLongClick = onToggleWake,
+                onClick = onTalk,
+            )
+            .semantics { contentDescription = "Talk to Sahu" },
         contentAlignment = Alignment.Center,
     ) {
         Icon(painterResource(R.drawable.ic_mic), null, tint = TextPrimary, modifier = Modifier.size(30.dp))

@@ -90,28 +90,31 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
     val amplitude by vm.amplitude.collectAsStateWithLifecycle()
     val wakeRunning by vm.wakeRunning.collectAsStateWithLifecycle()
     val lastWake by vm.lastWake.collectAsStateWithLifecycle()
+    val notice by vm.notice.collectAsStateWithLifecycle()
+    val wordPulse by vm.wordPulse.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val profile = remember { if (BuildConfig.DEBUG) DeviceProfile.read(context) else null }
-    var askPermissions by remember { mutableStateOf(false) }
+    // What to do once the mic permission is granted; non-null shows the permission screen.
+    var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val withMic = { action: () -> Unit -> if (hasMicPermission(context)) action() else pendingMicAction = action }
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
 
     MaterialTheme(colorScheme = SahuColors) {
         CoreContent(
-            state, caption, amplitude, profile, wakeRunning, lastWake, tab,
+            state, caption, amplitude, profile, wakeRunning, lastWake, notice, wordPulse, tab,
             onTab = { tab = it },
-            onMic = {
-                when {
-                    wakeRunning -> WakeService.stop(context)
-                    hasMicPermission(context) -> WakeService.start(context)
-                    else -> askPermissions = true
-                }
+            onTalk = { withMic { WakeService.talk(context) } },
+            onToggleWake = {
+                if (wakeRunning) WakeService.setWake(context, false) else withMic { WakeService.setWake(context, true) }
             },
             onDebugCycle = vm::debugCycle,
         )
-        if (askPermissions) PermissionScreen(
-            onGranted = { askPermissions = false; WakeService.start(context) },
-            onDismiss = { askPermissions = false },
-        )
+        pendingMicAction?.let { action ->
+            PermissionScreen(
+                onGranted = { pendingMicAction = null; action() },
+                onDismiss = { pendingMicAction = null },
+            )
+        }
     }
 }
 
@@ -186,16 +189,19 @@ fun CoreContent(
     profile: DeviceProfile?,
     wakeRunning: Boolean,
     lastWake: WakeDetection?,
+    notice: String?,
+    wordPulse: Long,
     tab: Tab,
     onTab: (Tab) -> Unit,
-    onMic: () -> Unit,
+    onTalk: () -> Unit,
+    onToggleWake: () -> Unit,
     onDebugCycle: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().background(Bg)) {
         Column(Modifier.weight(1f).statusBarsPadding()) {
             TopBar(profile, lastWake, onDebugCycle)
             when (tab) {
-                Tab.Home -> HomeContent(state, caption, amplitude, wakeRunning, onMic)
+                Tab.Home -> HomeContent(state, caption, amplitude, wakeRunning, notice, wordPulse, onTalk, onToggleWake)
                 Tab.Chats -> PlaceholderScreen("Chats")
                 Tab.You -> PlaceholderScreen("You")
             }
@@ -315,8 +321,8 @@ private val previewProfile = DeviceProfile(
 @Composable
 private fun HomePreview(state: SahuState, caption: String = "") = MaterialTheme(colorScheme = SahuColors) {
     CoreContent(
-        state, caption, 0f, previewProfile, wakeRunning = false, lastWake = null, tab = Tab.Home,
-        onTab = {}, onMic = {}, onDebugCycle = {},
+        state, caption, 0f, previewProfile, wakeRunning = false, lastWake = null, notice = null, wordPulse = 0L,
+        tab = Tab.Home, onTab = {}, onTalk = {}, onToggleWake = {}, onDebugCycle = {},
     )
 }
 

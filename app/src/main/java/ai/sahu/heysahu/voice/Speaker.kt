@@ -22,11 +22,11 @@ class Speaker(context: Context) {
         }
     }
 
-    /** onEnd(null) on success, onEnd(message) on failure. */
-    fun speak(text: String, onStart: () -> Unit, onEnd: (String?) -> Unit) {
+    /** onEnd(null) on success, onEnd(short message) on failure. onWord fires as each word starts, if the engine reports ranges. */
+    fun speak(text: String, onStart: () -> Unit, onWord: () -> Unit, onEnd: (String?) -> Unit) {
         when (ready) {
-            null -> return onEnd("Voice output is still starting")
-            false -> return onEnd("No English text-to-speech voice installed")
+            null -> return onEnd("Voice still starting")
+            false -> return onEnd("No English TTS voice")
             true -> Unit
         }
         val id = UUID.randomUUID().toString()
@@ -41,15 +41,18 @@ class Speaker(context: Context) {
             override fun onStart(utteranceId: String?) {
                 if (utteranceId == id) main.post { if (!done.get()) onStart() }
             }
+            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                if (utteranceId == id) main.post { if (!done.get()) onWord() }
+            }
             override fun onDone(utteranceId: String?) {
                 if (utteranceId == id) finish(null)
             }
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-                if (utteranceId == id) finish("Text-to-speech failed")
+                if (utteranceId == id) finish("Voice output failed")
             }
             override fun onError(utteranceId: String?, errorCode: Int) {
-                if (utteranceId == id) finish("Text-to-speech failed ($errorCode)")
+                if (utteranceId == id) finish("Voice output failed ($errorCode)")
             }
             override fun onStop(utteranceId: String?, interrupted: Boolean) {
                 if (utteranceId == id) finish(null)
@@ -57,7 +60,7 @@ class Speaker(context: Context) {
         })
         // Watchdog: some engines never call back; don't let the state get stuck in Speaking.
         main.postAtTime({ tts.stop(); finish(null) }, id, SystemClock.uptimeMillis() + 3_000 + 120L * text.length)
-        if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) finish("Text-to-speech failed")
+        if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) finish("Voice output failed")
     }
 
     fun shutdown() {

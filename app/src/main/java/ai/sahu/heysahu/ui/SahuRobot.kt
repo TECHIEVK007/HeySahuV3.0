@@ -43,9 +43,12 @@ import kotlin.random.Random
 private val VISOR = Rect(left = 0.267f, top = 0.175f, right = 0.730f, bottom = 0.477f)
 private const val FLOAT_PERIOD_S = 3f
 
-/** The robot with a Compose-drawn face, floating over a state-colored glow. Square; size it with [modifier]. */
+/**
+ * The robot with a Compose-drawn face, floating over a state-colored glow. Square; size it with [modifier].
+ * [level] = mic level 0..1 (Listening eyes). [wordPulse] increments per spoken word (Speaking mouth).
+ */
 @Composable
-fun SahuRobot(state: SahuState, modifier: Modifier = Modifier) {
+fun SahuRobot(state: SahuState, level: Float, wordPulse: Long, modifier: Modifier = Modifier) {
     val glow by animateColorAsState(state.glowColor, tween(700), label = "glow")
     // Expressions cross-fade by weight, so state changes morph instead of snapping.
     val idleW by animateFloatAsState(if (state == SahuState.Idle) 1f else 0f, tween(350), label = "idle")
@@ -66,6 +69,15 @@ fun SahuRobot(state: SahuState, modifier: Modifier = Modifier) {
             blink.animateTo(1f, tween(90))
             blink.animateTo(0f, tween(140))
         }
+    }
+    // Mouth flaps open on each word TTS reports, then settles half-closed.
+    val mouth = remember { Animatable(0f) }
+    var lastWordAt by remember { mutableFloatStateOf(-10f) }
+    LaunchedEffect(wordPulse) {
+        if (wordPulse == 0L) return@LaunchedEffect
+        lastWordAt = time
+        mouth.animateTo(1f, tween(70))
+        mouth.animateTo(0.25f, tween(260))
     }
     val floatPx = with(LocalDensity.current) { 6.dp.toPx() }
     val bob = { sin(time * 2f * PI.toFloat() / FLOAT_PERIOD_S) } // -1..1
@@ -95,14 +107,16 @@ fun SahuRobot(state: SahuState, modifier: Modifier = Modifier) {
             Image(painterResource(R.drawable.sahu_robot), contentDescription = "Sahu", modifier = Modifier.matchParentSize())
             Canvas(Modifier.matchParentSize()) {
                 val v = Rect(VISOR.left * size.width, VISOR.top * size.height, VISOR.right * size.width, VISOR.bottom * size.height)
-                drawFace(v, time, blink.value, idleW, listenW, thinkW, speakW, errorW)
+                // Some TTS engines never report word ranges; keep the mouth moving anyway.
+                val fallback = if (time - lastWordAt > 0.7f) abs(sin(time * 11f) * 0.7f + sin(time * 17.3f) * 0.3f) * 0.6f else 0f
+                drawFace(v, time, blink.value, level, max(mouth.value, fallback), idleW, listenW, thinkW, speakW, errorW)
             }
         }
     }
 }
 
 private fun DrawScope.drawFace(
-    v: Rect, t: Float, blink: Float,
+    v: Rect, t: Float, blink: Float, micLevel: Float, mouthOpen: Float,
     idleW: Float, listenW: Float, thinkW: Float, speakW: Float, errorW: Float,
 ) {
     val ew = v.width * 0.17f // eye width
@@ -127,10 +141,11 @@ private fun DrawScope.drawFace(
         quadraticTo(v.center.x, mouthY + v.width * 0.045f, v.center.x + v.width * 0.05f, mouthY)
     }, Cyan, stroke * 0.85f, idleW)
 
-    // Listening: wide oval eyes, little "o" mouth.
+    // Listening: wide oval eyes that swell with the mic level, little "o" mouth.
     if (listenW > 0.01f) {
-        eyes.forEach { x -> glowOval(Offset(x, eyeY), Size(ew * 0.6f, ew * 0.95f), Cyan, listenW) }
-        glowStroke(Path().apply { addOval(Rect(Offset(v.center.x, mouthY), v.width * 0.025f)) }, Cyan, stroke * 0.8f, listenW)
+        val grow = 1f + 0.25f * micLevel
+        eyes.forEach { x -> glowOval(Offset(x, eyeY), Size(ew * 0.6f * grow, ew * 0.95f * grow), Cyan, listenW) }
+        glowStroke(Path().apply { addOval(Rect(Offset(v.center.x, mouthY), v.width * (0.022f + 0.012f * micLevel))) }, Cyan, stroke * 0.8f, listenW)
     }
 
     // Thinking: eyes glance up, three bouncing dots.
@@ -142,10 +157,9 @@ private fun DrawScope.drawFace(
         }
     }
 
-    // Speaking: mouth opens with the level. shortcut: fake level; feed TTS output level when an offline voice exists.
+    // Speaking: mouth driven by TTS word callbacks (Android TTS gives no audio level).
     if (speakW > 0.01f) {
-        val level = abs(sin(t * 11f) * 0.7f + sin(t * 17.3f) * 0.3f)
-        glowOval(Offset(v.center.x, mouthY), Size(v.width * 0.12f, v.width * (0.015f + 0.07f * level)), Cyan, speakW)
+        glowOval(Offset(v.center.x, mouthY), Size(v.width * 0.12f, v.width * (0.015f + 0.07f * mouthOpen)), Cyan, speakW)
     }
 
     // Error: flat eyes, slight frown.

@@ -12,6 +12,8 @@ object VoiceConfig {
     const val THINKING_MS = 300L
     /** How long a recoverable error stays on screen before going back to wake listening. */
     const val ERROR_SHOW_MS = 2_000L
+    /** How long a status-pill notice ("Didn't catch that") stays up. */
+    const val NOTICE_SHOW_MS = 2_500L
 
     const val VAD_THRESHOLD = 0.5f
     const val VAD_MIN_SPEECH_S = 0.25f

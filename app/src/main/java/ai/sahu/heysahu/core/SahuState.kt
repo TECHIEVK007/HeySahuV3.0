@@ -26,8 +26,13 @@ object SahuBus {
     val caption = MutableStateFlow("Say \"Hey Sahu\"")
     /** Mic level 0..1. */
     val amplitude = MutableStateFlow(0f)
+    /** Wake-word listening is switched on (the service may also run briefly for a single tap-to-talk turn). */
     val wakeRunning = MutableStateFlow(false)
     val lastWake = MutableStateFlow<WakeDetection?>(null)
+    /** Short transient message for the status pill, e.g. "Didn't catch that". Cleared by the ViewModel. */
+    val notice = MutableStateFlow<String?>(null)
+    /** Increments on every word TTS starts speaking; drives the robot's mouth. */
+    val wordPulse = MutableStateFlow(0L)
 
     fun set(s: SahuState) {
         state.value = s
@@ -45,8 +50,18 @@ class SahuViewModel : ViewModel() {
     val amplitude: StateFlow<Float> = SahuBus.amplitude.asStateFlow()
     val wakeRunning: StateFlow<Boolean> = SahuBus.wakeRunning.asStateFlow()
     val lastWake: StateFlow<WakeDetection?> = SahuBus.lastWake.asStateFlow()
+    val notice: StateFlow<String?> = SahuBus.notice.asStateFlow()
+    val wordPulse: StateFlow<Long> = SahuBus.wordPulse.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            SahuBus.notice.collectLatest {
+                if (it != null) {
+                    delay(VoiceConfig.NOTICE_SHOW_MS)
+                    SahuBus.notice.compareAndSet(it, null)
+                }
+            }
+        }
         // Fatal errors (e.g. mic busy) stop the service, so nobody else clears them.
         viewModelScope.launch {
             SahuBus.state.collectLatest {

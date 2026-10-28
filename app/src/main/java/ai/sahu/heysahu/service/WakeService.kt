@@ -32,10 +32,19 @@ class WakeService : Service() {
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_WAKE_OFF -> {
+                SahuBus.wakeRunning.value = false
+                val p = pipeline
+                if (p == null || p.isWaiting) stopSelf() else p.wakeEnabled = false // finish the current turn first
+                return START_NOT_STICKY
+            }
         }
+        // ACTION_TALK / ACTION_WAKE_ON: both need the mic in the foreground.
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             stopSelf()
             return START_NOT_STICKY
@@ -52,13 +61,22 @@ class WakeService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (pipeline == null) {
-            SahuBus.wakeRunning.value = true
-            pipeline = VoicePipeline(
-                applicationContext,
-                onWake = { vibrate(); SahuBus.lastWake.value = it },
-                onFatal = { SahuBus.set(SahuState.Error(it)); stopSelf() },
-            ).also { it.start() }
+        val p = pipeline ?: VoicePipeline(
+            applicationContext,
+            onWake = { vibrate(); SahuBus.lastWake.value = it },
+            onIdle = { stopSelf() },
+            onFatal = { SahuBus.set(SahuState.Error(it)); stopSelf() },
+        ).also {
+            pipeline = it
+            it.start()
+        }
+        when (intent?.action) {
+            ACTION_WAKE_ON -> {
+                p.wakeEnabled = true
+                SahuBus.wakeRunning.value = true
+                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
+            }
+            ACTION_TALK -> p.talk()
         }
         // Not sticky: a system restart would be a background start, which Android 14+ forbids for the mic.
         return START_NOT_STICKY
@@ -85,7 +103,7 @@ class WakeService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_mic)
-            .setContentTitle("Sahu is listening for Hey Sahu / Sahana")
+            .setContentTitle(if (SahuBus.wakeRunning.value) "Sahu is listening for Hey Sahu / Sahana" else "Sahu is listening")
             .setContentText("On device · audio never leaves your phone")
             .setOngoing(true)
             .setContentIntent(open)
@@ -107,10 +125,18 @@ class WakeService : Service() {
         private const val TAG = "SahuWake"
         private const val CHANNEL_ID = "wake"
         private const val NOTIFICATION_ID = 1
-        private const val ACTION_STOP = "ai.sahu.heysahu.STOP_WAKE"
+        private const val ACTION_STOP = "ai.sahu.heysahu.STOP"
+        private const val ACTION_TALK = "ai.sahu.heysahu.TALK"
+        private const val ACTION_WAKE_ON = "ai.sahu.heysahu.WAKE_ON"
+        private const val ACTION_WAKE_OFF = "ai.sahu.heysahu.WAKE_OFF"
 
-        /** Call only from visible UI. */
-        fun start(context: Context) = ContextCompat.startForegroundService(context, Intent(context, WakeService::class.java))
-        fun stop(context: Context) = context.stopService(Intent(context, WakeService::class.java))
+        /** Start one spoken turn now. Call only from visible UI (Android 14+ mic FGS rule). */
+        fun talk(context: Context) = ContextCompat.startForegroundService(context, Intent(context, WakeService::class.java).setAction(ACTION_TALK))
+
+        /** Turn wake-word listening on (visible UI only) or off. */
+        fun setWake(context: Context, on: Boolean) {
+            val intent = Intent(context, WakeService::class.java).setAction(if (on) ACTION_WAKE_ON else ACTION_WAKE_OFF)
+            if (on) ContextCompat.startForegroundService(context, intent) else context.startService(intent)
+        }
     }
 }
