@@ -66,7 +66,7 @@ class VoicePipeline(
     /** Main thread: a turn ended and wake listening is off, so nothing is waiting for audio. */
     private val onIdle: () -> Unit,
     private val onFatal: (String) -> Unit,
-) {
+) : VoiceSession {
     private enum class Mode { WAITING, ASR, BUSY }
 
     @Volatile private var mode = Mode.WAITING
@@ -80,7 +80,7 @@ class VoicePipeline(
     /** "Let's talk": keep listening after every reply until silence or "bye". */
     @Volatile private var conversation = false
     private val prefs = SahuPrefs.get(context)
-    @Volatile var wakeEnabled = false
+    @Volatile override var wakeEnabled = false
         set(value) {
             if (value && !field) resetWake = true
             field = value
@@ -93,7 +93,8 @@ class VoicePipeline(
     private var handlingMemory = false
     private var worker: Thread? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val speaker = VoiceModels.tts(context) // process-wide; stopped, never shut down, per pipeline
+    private var speakerInstance: TtsEngine? = null
+    private val speaker: TtsEngine get() = speakerInstance ?: VoiceModels.tts(context).also { speakerInstance = it }
     private val store = MemoryStore.get(context)
     private val memory = MemoryAgent.get(context)
     private val actions = Actions.agent(context)
@@ -107,13 +108,13 @@ class VoicePipeline(
     }
 
     /** True between turns (nothing being heard, thought about or said). */
-    val isWaiting get() = mode == Mode.WAITING && !talkRequested
+    override val isWaiting get() = mode == Mode.WAITING && !talkRequested
 
     /** Main thread, from the confirm card: answer the pending yes/no question as if it had been spoken. */
-    fun answer(yes: Boolean) = inject(if (yes) "yes" else "no")
+    override fun answer(yes: Boolean) = inject(if (yes) "yes" else "no")
 
     /** Main thread: handle [text] as if it had just been spoken (card buttons). Drops any listening in progress. */
-    fun inject(text: String) {
+    override fun inject(text: String) {
         val t = synchronized(modeLock) {
             mode = Mode.BUSY
             turn.incrementAndGet()
@@ -124,7 +125,7 @@ class VoicePipeline(
     }
 
     /** Main thread. Start a turn now without a wake word, or cancel the turn in progress. [startConversation]: "Let's talk". */
-    fun talk(startConversation: Boolean = false) {
+    override fun talk(startConversation: Boolean) {
         if (mode == Mode.WAITING) {
             conversation = startConversation
             nextListen = if (startConversation) Listen.FOLLOW_UP else Listen.NONE
@@ -134,46 +135,56 @@ class VoicePipeline(
         }
     }
 
-    fun start() {
+    override fun start() {
         if (running) return
         running = true
         Brains.onInvalidate = { if (!handlingMemory) cancelTurn() }
-        thread(name = "sahu-brain-preload") { Brains.preload(context) }
         worker = thread(name = "sahu-voice") {
             try {
-                loop()
+                AudioCaptureLease.withLease({ running }) {
+                    try { loop() } finally {
+                        // Clear old-session feedback before allowing a new capture to acquire the lease.
+                        SahuBus.amplitude.value = 0f
+                        SahuBus.wakeReady.value = false
+                    }
+                }
             } catch (t: Throwable) { // Recoverable Java/JNI load failures; native signals cannot be caught.
                 if (t is CancellationException) throw t
                 if (t !is Exception && t !is LinkageError) throw t
                 Log.e(TAG, "voice pipeline failed", t)
+                ai.sahu.heysahu.core.CrashJournal.record("voice worker", t)
                 val friendly = if (t is IllegalStateException && t.message?.startsWith("Mic") == true) t.message!! else "Voice engine couldn't start"
                 if (running) scope.launch { onFatal(friendly) }
             } finally {
                 running = false
                 SahuBus.amplitude.value = 0f
+                SahuBus.wakeReady.value = false
             }
         }
     }
 
     /** Main thread. The audio thread notices within one read (~96 ms) and releases the mic itself. */
-    fun stop() {
+    override fun stop() {
         running = false
         Brains.onInvalidate = null
+        turn.incrementAndGet()
+        val hadActiveTurn = turnJob?.isActive == true
+        turnJob?.cancel()
+        scope.cancel() // discard queued wake/TTS callbacks before any native cleanup can fail
         memory.clearPending()
         actions.clearPending(ui)
-        turn.incrementAndGet()
-        turnJob?.cancel()
-        Brains.get(context).cancel()
-        worker?.join(500)
+        if (hadActiveTurn) ai.sahu.heysahu.core.recoverOperation("brain stop", { SahuBus.notice.value = it }) {
+            Brains.get(context).cancel()
+        }
+        ai.sahu.heysahu.core.recoverOperation("voice output stop", { SahuBus.notice.value = it }) { speakerInstance?.stop() }
+        // AudioCaptureLease stays held until the worker itself finishes releasing its recorder/native stream.
         worker = null
-        scope.cancel()
-        speaker.stop()
         SahuBus.speakLevel.value = null
     }
-
     @SuppressLint("MissingPermission") // WakeService checks RECORD_AUDIO before starting the pipeline.
     private fun loop() {
-        val asr = VoiceModels.asr(context) // preloaded at app start; shared, never released
+        if (!running) return
+        val asr by lazy { VoiceModels.asr(context) } // wake-only testing does not need the ASR model
         // Only load the wake model once wake listening is actually used; tap-to-talk alone doesn't need it.
         var wake: SherpaWakeEngine? = null
         val recorder = AudioRecord(
@@ -182,6 +193,7 @@ class VoicePipeline(
         )
         try {
             check(recorder.state == AudioRecord.STATE_INITIALIZED) { "Mic is busy" }
+            if (!running) return
             recorder.startRecording()
             check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Mic is busy" }
 
@@ -194,6 +206,7 @@ class VoicePipeline(
             var lastPartial = ""
             while (running) {
                 val n = recorder.read(pcm, 0, VoiceConfig.CHUNK)
+                if (!running) break
                 check(n >= 0) { "Mic read failed ($n)" }
                 if (n == 0) continue
                 var sumSq = 0.0
@@ -216,7 +229,9 @@ class VoicePipeline(
                                 resetWake = false
                             }
                             detection = w.accept(samples)
+                            SahuBus.wakeReady.value = true
                         }
+                        if (detection != null && !wakeEnabled) continue // consent was withdrawn during native decode
                         // Onboarding demo: show that "Hey Sahu" was heard, but don't start a conversation.
                         if (detection != null && SahuBus.wakeDemo.value) {
                             val d = detection
@@ -287,9 +302,10 @@ class VoicePipeline(
                 }
             }
         } finally {
-            if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
-            recorder.release()
-            wake?.release()
+            try { if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop() }
+            finally {
+                try { recorder.release() } finally { wake?.release() }
+            }
             Log.i(TAG, "stopped")
         }
     }
@@ -356,12 +372,12 @@ class VoicePipeline(
                     }
                 )
                 call?.let { c ->
-                    if (said.text.isEmpty()) speaker.stop() else if (!finishSpeaking(said)) return@launch
+                    if (said.text.isEmpty()) speakerInstance?.stop() else if (!finishSpeaking(said)) return@launch
                     val o = actions.run(ToolCall(c.name, c.args), ui)
                     return@launch finishAction(text, o.copy(spoken = listOf(said.text, o.spoken).filter { it.isNotEmpty() }.joinToString(" ")))
                 }
                 if (said.text.isEmpty()) {
-                    speaker.stop()
+                    speakerInstance?.stop()
                     return@launch endTurn(notice = "No reply")
                 }
                 Brains.history += Turn(prompt, said.text)
@@ -378,15 +394,21 @@ class VoicePipeline(
                 throw e
             } catch (e: BrainException) {
                 Log.w(TAG, "brain: ${e.userMessage}", e.cause)
-                speaker.stop()
-                e.help?.let { SahuBus.brainHelp.value = it }
-                endTurn(notice = e.userMessage)
+                speakerInstance?.stop()
+                if (e.setupRequired) {
+                    // No spoken error/follow-up loop when the user intentionally skipped chat setup.
+                    SahuBus.chatSetupRequired.value = true
+                    endTurn(notice = "Chat setup needed · tap Set up chat")
+                } else {
+                    e.help?.let { SahuBus.brainHelp.value = it }
+                    endTurn(notice = e.userMessage)
+                }
             } catch (e: LinkageError) {
                 Log.e(TAG, "Model runtime unavailable", e)
                 endTurn(notice = "Model runtime could not load. Check model setup in Settings.")
             } catch (e: Exception) {
                 Log.e(TAG, "turn failed", e)
-                speaker.stop()
+                speakerInstance?.stop()
                 SahuBus.set(SahuState.Error("Brain failed"))
                 delay(VoiceConfig.ERROR_SHOW_MS)
                 endTurn()
@@ -488,7 +510,7 @@ class VoicePipeline(
         turnJob?.cancel()
         turnJob = null
         Brains.get(context).cancel()
-        speaker.stop()
+        speakerInstance?.stop()
         memory.clearPending()
         actions.clearPending(ui)
         conversation = false

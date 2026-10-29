@@ -20,13 +20,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Edge-to-edge on every API level: the intro can then line the robot up with the splash icon exactly.
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
-        // Warm everything up while the intro plays; nothing waits on these. All are no-ops once loaded.
-        VoiceModels.tts(applicationContext) // main thread; Kokoro/Piper load on their own thread
-        thread(name = "sahu-preload") {
-            // Failures here (missing/corrupt model, native load error) are logged; the pipeline retries and reports them.
-            runCatching { VoiceModels.asr(applicationContext) }.onFailure { Log.e("SahuVoice", "ASR preload failed", it) }
-            Brains.preload(applicationContext) // Gemma (FULL_LOCAL only); keeps loading after the intro ends
-        }
+        // Onboarding does not allocate ASR/Gemma/TTS engines. Load only for the requested operation.
         setContent { CoreScreen() }
     }
 

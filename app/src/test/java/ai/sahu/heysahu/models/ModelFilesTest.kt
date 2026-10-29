@@ -51,11 +51,26 @@ class ModelFilesTest {
     }
 
     @Test fun placeholdersAreNeverDownloaded() {
-        ModelCatalog.ALL.forEach { assertFalse(it.id, ModelCatalog.isConfigured(it)) }
+        listOf(ModelCatalog.KOKORO, ModelCatalog.PIPER).forEach { assertFalse(it.id, ModelCatalog.isConfigured(it)) }
+        assertTrue(ModelCatalog.isConfigured(ModelCatalog.GEMMA))
         val ok = ModelCatalog.GEMMA.copy(url = "https://host.example/g.litertlm", sha256 = "a".repeat(64))
         assertTrue(ModelCatalog.isConfigured(ok))
         assertFalse(ModelCatalog.isConfigured(ok.copy(url = "http://host.example/g"))) // https only
         assertFalse(ModelCatalog.isConfigured(ok.copy(sha256 = "abc")))
-        assertTrue(ModelCatalog.ALL.none { "huggingface.co" in it.url }) // no gated HF links in the catalog
+        assertTrue(ModelCatalog.GEMMA.url.contains("/resolve/6e5c4f1e395deb959c494953478fa5cec4b8008f/"))
+        assertEquals(2_588_147_712L, ModelCatalog.GEMMA.downloadBytes)
+        assertEquals("181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c", ModelCatalog.GEMMA.sha256)
     }
+    @Test fun releaseBrainRequiresAnInstallationReceiptButDebugAdbStillWorks() {
+        val root = tmp.newFolder("receipt")
+        val e = ModelCatalog.GEMMA.copy(target = "tiny", installedBytes = 3, downloadBytes = 3)
+        java.io.File(root, e.target).writeText("abc")
+        assertTrue(ModelFiles.valid(root, e, allowDebugInstall = true))
+        assertFalse(ModelFiles.valid(root, e, allowDebugInstall = false))
+        java.io.File(root, e.target + ".verified").writeText("${e.sha256}\n3\n")
+        assertTrue(ModelFiles.valid(root, e, allowDebugInstall = false))
+        java.io.File(root, e.target + ".verified").writeText("wrong\n3\n")
+        assertFalse(ModelFiles.valid(root, e, allowDebugInstall = true))
+    }
+
 }

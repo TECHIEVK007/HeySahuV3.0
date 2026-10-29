@@ -28,12 +28,13 @@ import androidx.core.content.ContextCompat
  * Android 14+ only allows a microphone FGS to start while the app is visible, so only the UI starts it.
  */
 class WakeService : Service() {
-    private var pipeline: VoicePipeline? = null
+    private var pipeline: ai.sahu.heysahu.voice.VoiceSession? = null
 
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         active = this
+        ai.sahu.heysahu.core.CrashJournal.mark("service command=${intent?.action?.substringAfterLast('.')}")
         when (intent?.action) {
             ACTION_STOP -> {
                 stopSelf()
@@ -45,15 +46,17 @@ class WakeService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_WAKE_OFF -> {
-                SahuBus.wakeRunning.value = false
-                AppState.reschedule()
-                val p = pipeline
-                if (p == null || p.isWaiting) stopSelf() else p.wakeEnabled = false // finish the current turn first
+                disableWake()
                 return START_NOT_STICKY
             }
         }
+        if (intent?.action == ACTION_WAKE_ON && !wakeRequested) {
+            stopSelf() // stale queued start: consent was withdrawn before Android delivered it
+            return START_NOT_STICKY
+        }
         // ACTION_TALK / ACTION_WAKE_ON: both need the mic in the foreground.
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            SahuBus.set(SahuState.Error("Microphone permission is not allowed"))
             stopSelf()
             return START_NOT_STICKY
         }
@@ -69,11 +72,14 @@ class WakeService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val p = pipeline ?: VoicePipeline(
+        ai.sahu.heysahu.core.recoverOperation("microphone service start", { message ->
+            SahuBus.set(SahuState.Error(message)); stopSelf()
+        }) {
+        val p = pipeline ?: pipelineFactory(
             applicationContext,
-            onWake = { vibrate(); SahuBus.lastWake.value = it },
-            onIdle = { stopSelf() },
-            onFatal = { SahuBus.set(SahuState.Error(it)); stopSelf() },
+            { SahuBus.lastWake.value = it; vibrate() },
+            { stopSelf() },
+            { SahuBus.set(SahuState.Error(it)); stopSelf() },
         ).also {
             pipeline = it
             it.start()
@@ -88,15 +94,27 @@ class WakeService : Service() {
             ACTION_TALK -> p.talk(startConversation = intent.getBooleanExtra(EXTRA_CONVERSATION, false))
             ACTION_INJECT -> intent.getStringExtra(EXTRA_TEXT)?.let(p::inject)
         }
+        }
         // Not sticky: a system restart would be a background start, which Android 14+ forbids for the mic.
         return START_NOT_STICKY
     }
 
+    /** Disabling never starts a service from an ON_STOP/background callback. Main thread only. */
+    private fun disableWake() {
+        SahuBus.wakeRunning.value = false
+        SahuBus.wakeReady.value = false
+        SahuBus.amplitude.value = 0f
+        AppState.reschedule()
+        pipeline?.wakeEnabled = false
+        if (pipeline == null || pipeline?.isWaiting == true) stopSelf()
+    }
+
     override fun onDestroy() {
         if (active === this) active = null
-        pipeline?.stop()
+        ai.sahu.heysahu.core.recoverOperation("microphone service stop", { SahuBus.set(SahuState.Error(it)) }) { pipeline?.stop() }
         pipeline = null
         SahuBus.wakeRunning.value = false
+        SahuBus.wakeReady.value = false
         SahuBus.confirmCard.value = null
         AppState.reschedule()
         SahuBus.amplitude.value = 0f
@@ -126,23 +144,31 @@ class WakeService : Service() {
     }
 
     private fun vibrate() {
-        val vibrator = if (Build.VERSION.SDK_INT >= 31) {
-            getSystemService(VibratorManager::class.java).defaultVibrator
-        } else {
-            @Suppress("DEPRECATION") getSystemService(Vibrator::class.java)
-        }
-        vibrator.vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE))
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= 31) {
+                getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION") getSystemService(Vibrator::class.java)
+            }
+            if (vibrator?.hasVibrator() == true) vibrator.vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (e: Exception) { ai.sahu.heysahu.core.CrashJournal.record("optional wake haptic", e) }
     }
 
     companion object {
         private var active: WakeService? = null
+        @Volatile private var wakeRequested = false
+        internal var pipelineFactory: (Context, (ai.sahu.heysahu.wake.WakeDetection) -> Unit, () -> Unit, (String) -> Unit) -> ai.sahu.heysahu.voice.VoiceSession = ::VoicePipeline
 
         /** Main thread: stop generation before data or model files are removed. */
         fun stopActive(context: Context) {
-            active?.pipeline?.stop()
+            wakeRequested = false
+            ai.sahu.heysahu.core.recoverOperation("stop active microphone", { SahuBus.set(SahuState.Error(it)) }) { active?.pipeline?.stop() }
             active?.pipeline = null
             active = null
             context.stopService(Intent(context, WakeService::class.java))
+            SahuBus.wakeRunning.value = false
+            SahuBus.wakeReady.value = false
+            SahuBus.amplitude.value = 0f
         }
 
         private const val TAG = "SahuWake"
@@ -177,8 +203,19 @@ class WakeService : Service() {
 
         /** Turn wake-word listening on (visible UI only) or off. */
         fun setWake(context: Context, on: Boolean) {
+            wakeRequested = on
+            ai.sahu.heysahu.core.CrashJournal.mark(if (on) "wake requested" else "wake cancelled")
             val intent = Intent(context, WakeService::class.java).setAction(if (on) ACTION_WAKE_ON else ACTION_WAKE_OFF)
-            if (on) ContextCompat.startForegroundService(context, intent) else context.startService(intent)
+            if (on) {
+                ContextCompat.startForegroundService(context, intent)
+            } else if (active != null) {
+                active?.disableWake()
+            } else {
+                context.stopService(Intent(context, WakeService::class.java)) // cancel a start still pending in Android
+                SahuBus.wakeRunning.value = false
+                SahuBus.wakeReady.value = false
+                SahuBus.amplitude.value = 0f
+            }
         }
     }
 }

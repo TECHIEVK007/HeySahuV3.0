@@ -217,12 +217,12 @@ internal fun ModelRow(e: ModelCatalog.Entry) {
                 if (total > 0) LinearProgressIndicator(progress = { done.toFloat() / total }, color = Cyan, modifier = Modifier.fillMaxWidth())
                 else LinearProgressIndicator(color = Cyan, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (total > 0) "${done * 100 / total}% · ${gb(done)} of ${gb(total)}" else "Starting…", color = TextSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Text((w.progress.getString(ModelDownloadWorker.KEY_PHASE) ?: "Downloading") + " · " + (if (total > 0) "${done * 100 / total}% · ${gb(done)} of ${gb(total)}" else "Starting…"), color = TextSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
                     TextButton(onClick = { ModelManager.cancel(context, e) }) { Text("Cancel", color = TextSecondary) }
                 }
             }
             w != null && (w.state == WorkInfo.State.ENQUEUED || w.state == WorkInfo.State.BLOCKED) -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Waiting for ${if (SahuPrefs.get(context).state.value.downloadOnMobileData) "a connection" else "Wi-Fi"}…", color = TextSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Text(if (w.runAttemptCount > 0) "Connection interrupted · waiting for network / automatic retry…" else "Waiting for ${if (SahuPrefs.get(context).state.value.downloadOnMobileData) "a connection" else "Wi-Fi"}…", color = TextSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
                 TextButton(onClick = { ModelManager.cancel(context, e) }) { Text("Cancel", color = TextSecondary) }
             }
             !configured -> Text("Not downloadable in this build yet (no download link configured).", color = TextDim, fontSize = 13.sp)
@@ -232,7 +232,7 @@ internal fun ModelRow(e: ModelCatalog.Entry) {
                     if (failed) w.outputData.getString(ModelDownloadWorker.KEY_ERROR) ?: "Download failed" else "About ${gb(e.downloadBytes)}",
                     color = if (failed) Red else TextSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { ModelManager.download(context, e) }) { Text(if (failed) "Retry" else "Download", color = Cyan) }
+                TextButton(onClick = { ModelManager.download(context, e) }) { Text(if (failed) "Retry" else if (w?.state == WorkInfo.State.CANCELLED) "Resume download" else "Download", color = Cyan) }
             }
         }
     }

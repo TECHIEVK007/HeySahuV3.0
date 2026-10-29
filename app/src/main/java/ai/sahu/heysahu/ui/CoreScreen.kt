@@ -139,6 +139,20 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
     val permissionAsk by vm.permissionAsk.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val userPrefs by remember { SahuPrefs.get(context) }.state.collectAsStateWithLifecycle()
+    val cloudSettings = remember { ai.sahu.heysahu.brain.CloudSettings.get(context) }
+    val cloudPrefs by cloudSettings.state.collectAsStateWithLifecycle()
+    val modelRevision by ai.sahu.heysahu.models.ModelManager.revision.collectAsStateWithLifecycle()
+    val requestedSetup by ai.sahu.heysahu.core.SahuBus.chatSetupRequired.collectAsStateWithLifecycle()
+    val hasLocal by produceState(false, modelRevision) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            DeviceProfile.read(context).tier == ai.sahu.heysahu.core.BrainTier.FULL_LOCAL &&
+                ai.sahu.heysahu.models.ModelManager.isInstalled(context, ai.sahu.heysahu.models.ModelCatalog.GEMMA)
+        }
+    }
+    val hasCloud = remember(cloudPrefs) { ai.sahu.heysahu.brain.CloudProvider.entries.any { cloudSettings.config(it) != null } }
+    val chatConfigured = ai.sahu.heysahu.core.chatConfigured(cloudPrefs.mode, hasLocal, hasCloud)
+    androidx.compose.runtime.LaunchedEffect(chatConfigured, cloudPrefs.mode) { if (chatConfigured) ai.sahu.heysahu.core.SahuBus.chatSetupRequired.value = false }
+    val setupNeeded = requestedSetup || !chatConfigured
     val profile = remember { if (BuildConfig.DEBUG) DeviceProfile.read(context) else null }
     // What to do once the mic permission is granted; non-null shows the permission screen.
     var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -176,6 +190,7 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
             confirmCard = confirmCard,
             replySource = replySource,
             onSettings = { showSettings = true },
+            setupNeeded = setupNeeded,
             mood = if (state == SahuState.Idle) Moods.effective(mood, now) else mood,
             onPlanDay = { withMic { WakeService.inject(context, "plan my day") } },
             onLetsTalk = { withMic { WakeService.startConversation(context) } },
@@ -314,10 +329,16 @@ fun CoreContent(
     onCloseCrisis: () -> Unit = {},
     onToggleWake: () -> Unit,
     onDebugCycle: () -> Unit,
+    setupNeeded: Boolean = false,
 ) {
     Column(Modifier.fillMaxSize().background(Bg)) {
         Column(Modifier.weight(1f).statusBarsPadding()) {
             TopBar(profile, lastWake, ttsName, onDebugCycle, onSettings)
+            if (tab == Tab.Home && setupNeeded) Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
+                Text("Chat setup is optional", color = TextPrimary, fontSize = 15.sp)
+                Text("Download Gemma in Storage on supported phones, or add your provider and key in Settings. Phone actions still work without chat setup.", color = TextDim, fontSize = 13.sp)
+                TextButton(onClick = onSettings) { Text("Set up chat", color = Cyan) }
+            }
             when (tab) {
                 Tab.Home -> Box(Modifier.weight(1f)) {
                     HomeContent(
@@ -373,7 +394,9 @@ private fun BottomNav(tab: Tab, onTab: (Tab) -> Unit) {
             Column(
                 Modifier
                     .weight(1f)
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .padding(vertical = 8.dp)
                     .selectable(selected = selected, role = Role.Tab, onClick = { onTab(t) }),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,

@@ -1,4 +1,6 @@
 package ai.sahu.heysahu
 import android.app.Application
-/** Recoverable failures belong at operation boundaries; native signals remain fatal. */
-class SahuApp : Application()
+import ai.sahu.heysahu.core.CrashJournal
+class SahuApp : Application() {
+    override fun onCreate() { super.onCreate(); CrashJournal.install(this) }
+}

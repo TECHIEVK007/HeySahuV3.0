@@ -126,3 +126,10 @@ decision; monitored contact and provider/privacy review; policy hosting; working
 Play account/version-code/testing confirmations. Required phone and signed-artifact checks remain open.
 See [release validation](play/release-validation.md) for exact commands/results and [checklist](play/release-checklist.md).
 Step 12 preparation does not establish release readiness.
+
+## V2 onboarding bugfix audit
+
+Fixed permission refresh, unavailable offline-model messaging, explicit wake-test consent/readiness, setup draft persistence/validation, responsive navigation and the blank You tab on local branch `fix/v2-onboarding`.
+The bottom-navigation sizing bug was reproduced by a failed visibility assertion before the fix. Existing design and features were retained.
+Final debug build and all 133 tests (24 suites, including 40 new regressions) passed. Physical microphone/wake/OEM acceptance is still pending because no Android device was attached.
+See [onboarding audit](ONBOARDING-AUDIT.md) for coverage, artifact size and renderer/device limitations. No push or production release was performed.

@@ -13,6 +13,15 @@ import java.time.LocalTime
 /** Speaks a short time-of-day greeting on cold start, with the user's name if Sahu remembers it. Main thread. */
 object Greeter {
     suspend fun greet(context: Context) {
+        try { greetSafely(context) }
+        catch (c: kotlinx.coroutines.CancellationException) { throw c }
+        catch (t: Throwable) {
+            if (t !is Exception && t !is LinkageError) throw t
+            ai.sahu.heysahu.core.CrashJournal.record("optional greeting", t)
+            SahuBus.set(SahuState.Idle)
+        }
+    }
+    private suspend fun greetSafely(context: Context) {
         val facts = withContext(Dispatchers.IO) { MemoryStore.get(context).recent(50) }.map { it.text }
         val text = Greeting.text(LocalTime.now(), Greeting.nameFrom(facts))
         val tts = VoiceModels.tts(context)
