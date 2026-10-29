@@ -48,6 +48,8 @@ object SahuBus {
     val speakLevel = MutableStateFlow<Float?>(null)
     /** Voice engine used for the last reply, for the debug menu. */
     val ttsName = MutableStateFlow("—")
+    /** Speech-to-text engine used for the last turn, for the debug menu. */
+    val sttName = MutableStateFlow("—")
     /** Where the current/last reply comes from ("on device", "Sahu Cloud", "OpenRouter"); shown in the status pill. */
     val replySource = MutableStateFlow("on device")
     /** Sahu's own bounded mood (visual only); reset to NEUTRAL after Moods.MOOD_TTL_MS by the ViewModel. */

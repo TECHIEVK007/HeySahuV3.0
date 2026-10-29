@@ -22,6 +22,10 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <!-- Speech-to-text: find the system SpeechRecognizer service (on-device en-IN recognition). -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
         <!-- Contacts / calendar providers read by tools (after the runtime permission is granted). -->
         <provider android:authorities="com.android.contacts" />
         <provider android:authorities="com.android.calendar" />

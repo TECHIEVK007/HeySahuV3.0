@@ -3,7 +3,9 @@ package ai.sahu.heysahu.ui
 import ai.sahu.heysahu.BuildConfig
 import ai.sahu.heysahu.core.SahuBus
 import ai.sahu.heysahu.core.SahuPrefs
+import ai.sahu.heysahu.core.SpeechEngine
 import ai.sahu.heysahu.core.VoiceEngine
+import ai.sahu.heysahu.voice.AndroidSttEngine
 import ai.sahu.heysahu.memory.DataReset
 import ai.sahu.heysahu.memory.MemoryStore
 import ai.sahu.heysahu.models.ModelCatalog
@@ -149,6 +151,34 @@ internal fun VoiceSection() {
             modifier = Modifier.semantics { contentDescription = "Voice speed" },
             valueRange = 0.7f..1.4f, steps = 6, colors = SliderDefaults.colors(thumbColor = Cyan, activeTrackColor = Cyan),
         )
+    }
+}
+
+@Composable
+internal fun SpeechSection() {
+    val context = LocalContext.current
+    val prefs = remember { SahuPrefs.get(context) }
+    val p by prefs.state.collectAsState()
+    Section("Speech") {
+        val engines = listOf(SpeechEngine.AUTO to "Auto (recommended)", SpeechEngine.ANDROID to "Android on-device", SpeechEngine.SHERPA to "sherpa offline")
+        ChoiceList(engines, p.speechEngine, prefs::setSpeechEngine)
+        Text(
+            when (p.speechEngine) {
+                SpeechEngine.AUTO -> "Android's English (India) recognizer on this phone when available, otherwise the built-in offline model."
+                SpeechEngine.ANDROID -> "Always Android's English (India) recognizer, if this phone has one."
+                SpeechEngine.SHERPA -> "Built-in offline model only. Less accurate for Indian English."
+            },
+            color = TextDim, fontSize = 12.sp,
+        )
+        OutlinedButton(
+            onClick = { if (!AndroidSttEngine.openLanguagePacks(context)) android.widget.Toast.makeText(context, "Speech language settings not found on this phone", android.widget.Toast.LENGTH_SHORT).show() },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Download English (India) offline speech", color = TextPrimary) }
+        SwitchRow(
+            "Use Google online speech recognition (your voice audio is sent to Google)",
+            "Only used when this phone has no on-device recognizer. Off: the built-in offline model is used instead.",
+            p.googleOnlineStt,
+        ) { prefs.setGoogleOnlineStt(it) }
     }
 }
 

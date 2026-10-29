@@ -17,6 +17,8 @@ sealed interface AsrStep {
     /** [byTimeout] = hit MAX_UTTERANCE_MS instead of trailing silence. [finalizeMs] = end-of-speech → final text. */
     data class Final(val text: String, val byTimeout: Boolean, val finalizeMs: Long) : AsrStep
     data object NoSpeech : AsrStep
+    /** Android recognizer error, shown in the status pill. [languageMissing]: en-IN pack not installed. */
+    data class Failed(val notice: String, val languageMissing: Boolean = false) : AsrStep
 }
 
 /** Streaming zipformer ASR with Silero VAD deciding when the utterance ends. Not thread-safe; use from the audio thread. */

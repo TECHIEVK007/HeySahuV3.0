@@ -244,6 +244,7 @@ private fun PermissionsStep(status: SetupPermissions, refresh: () -> Unit) {
     Title("Let me hear you")
     PermissionRow("Microphone", "So I can hear “Hey Sahu” and what you say. Audio is processed on this phone and not stored.", status.microphone)
     PermissionRow("Notifications", "Shows when I'm listening, with a Stop button. Optional.", status.notifications)
+    Body("Tip: for the best accuracy, download English (India) offline speech in Settings › Speech.")
     val missing = buildList {
         if (!status.microphone) add(Manifest.permission.RECORD_AUDIO)
         if (!status.notifications && Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) add(Manifest.permission.POST_NOTIFICATIONS)

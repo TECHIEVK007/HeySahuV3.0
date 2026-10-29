@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun DebugMenu(profile: DeviceProfile, lastWake: WakeDetection?, ttsName: String, onDebugCycle: () -> Unit, modifier: Modifier) {
     var open by remember { mutableStateOf(false) }
+    val sttName by ai.sahu.heysahu.core.SahuBus.sttName.collectAsState()
     Box(modifier) {
         TextButton(onClick = { open = true }) {
             Text("dbg", color = TextDim, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
@@ -39,6 +40,7 @@ internal fun DebugMenu(profile: DeviceProfile, lastWake: WakeDetection?, ttsName
                     // sherpa-onnx doesn't expose a confidence score; show the threshold that fired instead.
                     if (lastWake == null) "" else "score n/a · thr ${lastWake.threshold}",
                     "tts: $ttsName",
+                    "stt: $sttName",
                 ).filter { it.isNotEmpty() }.forEach {
                     Text(it, color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
                 }

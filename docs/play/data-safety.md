@@ -12,7 +12,7 @@ Review the actual configured services before answering Play Console. No artifact
 | Personal information / name / other information | May be included in free text or optional facts | Name, preferences and any user-entered personal details may occur. Review which Play categories apply to supported uses. Do not claim automatic redaction. |
 | Health and fitness / health information | Potentially present; developer decision required | Crisis-related or health conversations and history can reach a cloud provider. Resolve sensitive-data declarations and health-app policy applicability before launch. |
 | Contacts and calendar | Local permission-gated reads; no bulk upload implemented | Device tools read on device. Contact/event details supplied in user text can nevertheless be included in chat. Follow the Console's current calendar/other-personal-information taxonomy. |
-| Audio / voice recordings | No microphone audio uploaded by HeySahu's cloud-brain implementation | ASR/KWS/VAD are local and no audio-file recorder is implemented. System TTS receives reply text and may use a network service; audit the engine assumption. |
+| Audio / voice recordings | No by default; yes (to Google) only when "Use Google online speech recognition" is on (off by default) | KWS is local sherpa-onnx. ASR is Android's on-device recognizer (createOnDeviceSpeechRecognizer, en-IN) when available, else local sherpa-onnx. If the user opts in under Settings > Speech and no on-device recognizer exists, AndroidSttEngine uses SpeechRecognizer.createSpeechRecognizer, and Google's service receives the spoken-request audio (not wake listening). HeySahu never receives or stores that audio. No audio-file recorder is implemented. System TTS receives reply text and may use a network service; audit the engine assumption. |
 | Device or other identifiers / diagnostics | Random per-install ID sent to the built-in Sahu Cloud (rate limiting only); no advertising identifier | The ID is a random UUID created on first use (CloudSettings.installId), reset by Delete all data or reinstalling, and never sent to a user-configured server. The Worker logs only a truncated SHA-256 hash of it with model, status and latency, never message text. Decide whether Play's "Device or other IDs" category applies. Providers see IP/network metadata. Debug-only explicit diagnostic sharing includes manufacturer/model, OS, RAM/ABI/tier, version and logs. Release native runtime behavior needs device validation. |
 | Financial information | No payment/account collection feature observed | Users could type sensitive information; no payment SDK or paid-model selection implemented. |
 | Purpose | App functionality | No advertising/personalized-ad or analytics pipeline found in the inspected dependencies/source. |
@@ -33,7 +33,7 @@ and ElevenLabs (`eleven_flash_v2_5`) for the premium voice: review its retention
 No production endpoint, provider contract or hosting policy is assumed from placeholder configuration.
 
 Code evidence: brain/BrainRouter.kt, brain/OpenAiCompatibleBrain.kt, brain/CloudSettings.kt,
-memory/MemoryStore.kt, memory/MemoryExport.kt, voice/VoicePipeline.kt, voice/AndroidTts.kt, voice/CloudTts.kt,
+memory/MemoryStore.kt, memory/MemoryExport.kt, voice/VoicePipeline.kt, voice/AndroidSttEngine.kt, voice/AndroidTts.kt, voice/CloudTts.kt,
 core/TestLog.kt, AndroidManifest.xml and app/build.gradle.kts.
 
 Current primary guidance: [Play Data safety definitions](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en).

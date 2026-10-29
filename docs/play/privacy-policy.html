@@ -8,8 +8,12 @@
 <h2>What HeySahu does</h2><p>HeySahu is an Android voice companion. It listens when you start a voice turn or enable wake-word listening,
 recognizes speech, speaks replies, stores memories with consent, and helps with supported phone actions. Chat uses a local model on phones that can run one,
 or a cloud brain: the built-in Sahu Cloud, or a provider you configure. Brain and natural-voice model downloads are disabled until hosting URLs and verification hashes are supplied.</p>
-<h2>Microphone and audio</h2><p>Wake-word detection, speech recognition and voice-activity detection run on your device using bundled sherpa-onnx models.
-HeySahu processes live microphone samples in memory and does not implement audio recording files or send microphone audio to its cloud-brain endpoints.
+<h2>Microphone and audio</h2><p>Wake-word detection runs on your device using bundled sherpa-onnx models. Speech recognition uses Android's on-device
+English (India) recognizer when your phone has one (audio stays on the phone), otherwise the bundled sherpa-onnx models.
+HeySahu processes live microphone samples in memory and does not implement audio recording files or send microphone audio to its cloud-brain endpoints.</p>
+<p><strong>Google online speech recognition.</strong> Off by default. Only if you turn on Settings &gt; Speech &gt; Use Google online speech recognition
+and your phone has no on-device recognizer, your voice audio for each spoken request is sent to Google's speech service through Android's
+SpeechRecognizer to be turned into text. Wake-word listening never uses it. Google's own terms and privacy policy apply to that audio; we do not receive it.</p><p>
 Listening uses an Android microphone foreground service. A notification provides a Stop action; you can disable wake listening in Settings.
 Notification permission is optional. Android may still show foreground-service information when notifications are denied.</p>
 <p>Replies use an installed Kokoro/Piper voice when available, otherwise Android TextToSpeech. The selected system TTS engine receives the reply text;

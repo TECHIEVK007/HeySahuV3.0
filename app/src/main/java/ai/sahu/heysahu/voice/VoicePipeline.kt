@@ -10,6 +10,7 @@ import ai.sahu.heysahu.core.EmotionRules
 import ai.sahu.heysahu.core.Moods
 import ai.sahu.heysahu.core.PermissionAsk
 import ai.sahu.heysahu.core.SahuPrefs
+import ai.sahu.heysahu.core.SpeechEngine
 import ai.sahu.heysahu.core.WakeSensitivity
 import ai.sahu.heysahu.safety.CrisisDetector
 import ai.sahu.heysahu.safety.Helplines
@@ -94,6 +95,9 @@ class VoicePipeline(
     private var worker: Thread? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var speakerInstance: TtsEngine? = null
+    private val androidStt = AndroidSttEngine(context.applicationContext)
+    /** Android reported en-IN missing this session; Auto uses sherpa from then on. */
+    @Volatile private var languageMissing = false
     private val speaker: TtsEngine get() = speakerInstance ?: VoiceModels.tts(context).also { speakerInstance = it }
     private val store = MemoryStore.get(context)
     private val memory = MemoryAgent.get(context)
@@ -121,7 +125,7 @@ class VoicePipeline(
         }
         talkRequested = false
         nextListen = Listen.NONE
-        respond(text, t)
+        respond(pretty(text), t)
     }
 
     /** Main thread. Start a turn now without a wake word, or cancel the turn in progress. [startConversation]: "Let's talk". */
@@ -181,22 +185,14 @@ class VoicePipeline(
         worker = null
         SahuBus.speakLevel.value = null
     }
-    @SuppressLint("MissingPermission") // WakeService checks RECORD_AUDIO before starting the pipeline.
     private fun loop() {
         if (!running) return
         val asr by lazy { VoiceModels.asr(context) } // wake-only testing does not need the ASR model
         // Only load the wake model once wake listening is actually used; tap-to-talk alone doesn't need it.
         var wake: SherpaWakeEngine? = null
-        val recorder = AudioRecord(
-            MediaRecorder.AudioSource.MIC, VoiceConfig.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-            max(AudioRecord.getMinBufferSize(VoiceConfig.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), VoiceConfig.CHUNK * 2 * 2),
-        )
+        // Null while Android's SpeechRecognizer owns the mic: never two mic users at once.
+        var recorder: AudioRecord? = null
         try {
-            check(recorder.state == AudioRecord.STATE_INITIALIZED) { "Mic is busy" }
-            if (!running) return
-            recorder.startRecording()
-            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Mic is busy" }
-
             val pcm = ShortArray(VoiceConfig.CHUNK)
             val buf = FloatArray(VoiceConfig.CHUNK)
             var myTurn = 0
@@ -205,7 +201,8 @@ class VoicePipeline(
             var trigger = ""
             var lastPartial = ""
             while (running) {
-                val n = recorder.read(pcm, 0, VoiceConfig.CHUNK)
+                val mic = recorder ?: (openMic() ?: break).also { recorder = it }
+                val n = mic.read(pcm, 0, VoiceConfig.CHUNK)
                 if (!running) break
                 check(n >= 0) { "Mic read failed ($n)" }
                 if (n == 0) continue
@@ -250,13 +247,15 @@ class VoicePipeline(
                         }
                         turnAt = SystemClock.elapsedRealtime()
                         lastPartial = ""
-                        asr.begin(
-                            when {
-                                listenKind != Listen.FOLLOW_UP -> VoiceConfig.NO_SPEECH_TIMEOUT_MS
-                                conversation -> VoiceConfig.CONVERSATION_SILENCE_MS
-                                else -> VoiceConfig.FOLLOW_UP_LISTEN_MS
-                            }
-                        )
+                        val noSpeechMs = when {
+                            listenKind != Listen.FOLLOW_UP -> VoiceConfig.NO_SPEECH_TIMEOUT_MS
+                            conversation -> VoiceConfig.CONVERSATION_SILENCE_MS
+                            else -> VoiceConfig.FOLLOW_UP_LISTEN_MS
+                        }
+                        val p = prefs.state.value
+                        val stt = AndroidSttEngine.pick(context, p.speechEngine, p.googleOnlineStt, languageMissing)
+                        SahuBus.sttName.value = stt.label
+                        Log.i(TAG, "stt: ${stt.label}")
                         mode = Mode.ASR
                         val t = myTurn
                         onMain(t) {
@@ -265,6 +264,27 @@ class VoicePipeline(
                             SahuBus.caption.value = "Listening…"
                             SahuBus.set(SahuState.Listening)
                         }
+                        if (stt == SttKind.SHERPA) {
+                            asr.begin(noSpeechMs)
+                            continue
+                        }
+                        closeMic(mic)
+                        recorder = null
+                        val trig = trigger
+                        val at = turnAt
+                        var first = true
+                        val step = androidStt.listen(stt, noSpeechMs, stillCurrent = { running && turn.get() == t },
+                            onPartial = { text ->
+                                if (first) Log.i(TAG, "timing: $trig → first partial ${SystemClock.elapsedRealtime() - at} ms")
+                                first = false
+                                onMain(t) { SahuBus.caption.value = text }
+                            },
+                            onLevel = { SahuBus.amplitude.value = it },
+                        )
+                        if (step is AsrStep.Failed && step.languageMissing && p.speechEngine == SpeechEngine.AUTO) {
+                            languageMissing = true
+                            finishListening(step.copy(notice = "English (India) speech not installed · using offline speech"), t, listenKind, trigger)
+                        } else finishListening(step, t, listenKind, trigger)
                     }
                     Mode.ASR -> {
                         if (myTurn != turn.get()) continue // cancelled; mode is already WAITING
@@ -275,38 +295,74 @@ class VoicePipeline(
                                 lastPartial = step.text
                                 onMain(t) { SahuBus.caption.value = pretty(step.text) }
                             }
-                            is AsrStep.Final -> {
-                                if (!setModeIf(t, Mode.BUSY)) continue
-                                Log.i(TAG, "timing: end of speech → final text ${step.finalizeMs} ms " +
-                                    "(${if (step.byTimeout) "hit ${VoiceConfig.MAX_UTTERANCE_MS} ms cap" else "after ${VoiceConfig.SILENCE_END_MS} ms silence"})")
-                                onMain(t) { respond(step.text, t) }
-                            }
-                            AsrStep.NoSpeech -> {
-                                if (!setModeIf(t, Mode.BUSY)) continue
-                                Log.i(TAG, "no speech after $trigger")
-                                val kind = listenKind
-                                onMain(t) {
-                                    if (kind == Listen.FOLLOW_UP) {
-                                        conversation = false // silence ends a follow-up window or a conversation, quietly
-                                        endTurn()
-                                    } else {
-                                        memory.clearPending() // an unanswered question means no
-                                        actions.clearPending(ui)
-                                        endTurn(notice = "Didn’t catch that")
-                                    }
-                                }
-                            }
+                            is AsrStep.Final -> finishListening(step.copy(text = pretty(step.text)), t, listenKind, trigger)
+                            else -> finishListening(step, t, listenKind, trigger)
                         }
                     }
                     Mode.BUSY -> Unit // thinking/speaking: ignore the mic so Sahu doesn't hear itself
                 }
             }
         } finally {
-            try { if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop() }
-            finally {
-                try { recorder.release() } finally { wake?.release() }
-            }
+            try { recorder?.let(::closeMic) } finally { wake?.release() }
             Log.i(TAG, "stopped")
+        }
+    }
+
+    /** Audio thread; null once stopped. Retries briefly: a just-destroyed SpeechRecognizer may still be letting go of the mic. */
+    @SuppressLint("MissingPermission") // WakeService checks RECORD_AUDIO before starting the pipeline.
+    private fun openMic(): AudioRecord? {
+        repeat(MIC_OPEN_TRIES) {
+            val r = AudioRecord(
+                MediaRecorder.AudioSource.MIC, VoiceConfig.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                max(AudioRecord.getMinBufferSize(VoiceConfig.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), VoiceConfig.CHUNK * 2 * 2),
+            )
+            if (r.state == AudioRecord.STATE_INITIALIZED) {
+                r.startRecording()
+                if (r.recordingState == AudioRecord.RECORDSTATE_RECORDING) return r
+            }
+            closeMic(r)
+            if (!running) return null
+            Thread.sleep(150)
+        }
+        error("Mic is busy")
+    }
+
+    private fun closeMic(r: AudioRecord) {
+        try { if (r.recordingState == AudioRecord.RECORDSTATE_RECORDING) r.stop() } finally { r.release() }
+    }
+
+    /** Audio thread: a final text, silence or a recognizer error ends listening for turn [t]. */
+    private fun finishListening(step: AsrStep, t: Int, kind: Listen, trigger: String) {
+        if (step is AsrStep.Partial || !setModeIf(t, Mode.BUSY)) return
+        when (step) {
+            is AsrStep.Final -> {
+                Log.i(TAG, "timing: end of speech → final text ${step.finalizeMs} ms " +
+                    "(${if (step.byTimeout) "hit ${VoiceConfig.MAX_UTTERANCE_MS} ms cap" else "after ${VoiceConfig.SILENCE_END_MS} ms silence"})")
+                onMain(t) { respond(step.text, t) }
+            }
+            AsrStep.NoSpeech -> {
+                Log.i(TAG, "no speech after $trigger")
+                onMain(t) {
+                    if (kind == Listen.FOLLOW_UP) {
+                        conversation = false // silence ends a follow-up window or a conversation, quietly
+                        endTurn()
+                    } else {
+                        memory.clearPending() // an unanswered question means no
+                        actions.clearPending(ui)
+                        endTurn(notice = "Didn’t catch that")
+                    }
+                }
+            }
+            is AsrStep.Failed -> {
+                Log.w(TAG, "stt failed after $trigger: ${step.notice}")
+                onMain(t) {
+                    memory.clearPending()
+                    actions.clearPending(ui)
+                    conversation = false
+                    endTurn(notice = step.notice)
+                }
+            }
+            is AsrStep.Partial -> Unit
         }
     }
 
@@ -322,7 +378,7 @@ class VoicePipeline(
     /** Main thread. Thinking until the first sentence is spoken, then Speaking while sentences keep streaming in. */
     private fun respond(raw: String, t: Int) {
         if (raw.isBlank()) return endTurn(notice = "Didn’t catch that")
-        val text = pretty(raw)
+        val text = raw.trim()
         Log.i(TAG, "final: $text")
         SahuBus.caption.value = text
         SahuBus.set(SahuState.Thinking)
@@ -531,6 +587,7 @@ class VoicePipeline(
 
     private companion object {
         const val TAG = "SahuVoice"
+        const val MIC_OPEN_TRIES = 5
         val GOODBYE = Regex("^(ok(ay)? )?(bye|goodbye|good bye|bye bye|see you|that's all|that is all|good night|stop talking|we're done)\\b")
 
         // The ASR model emits upper-case text without punctuation.

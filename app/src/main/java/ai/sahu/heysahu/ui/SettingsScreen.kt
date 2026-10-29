@@ -138,6 +138,7 @@ fun SettingsScreen(onClose: () -> Unit) {
             }
 
             VoiceSection()
+            SpeechSection()
             WakeSection()
 
             Section("Conversation") {
@@ -168,7 +169,7 @@ fun SettingsScreen(onClose: () -> Unit) {
                     )
                 }
                 Text(
-                    "Audio never leaves this phone. A cloud brain only receives the text of your request, the recent conversation and Sahu's persona. Keys are encrypted with Android Keystore.",
+                    "Audio never leaves this phone unless you turn on Google online speech recognition. A cloud brain only receives the text of your request, the recent conversation and Sahu's persona. Keys are encrypted with Android Keystore.",
                     color = TextDim, fontSize = 12.sp,
                 )
                 PrivacyActions(onAllDeleted = onClose)

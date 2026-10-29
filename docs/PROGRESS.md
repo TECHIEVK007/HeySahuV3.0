@@ -8,7 +8,7 @@ finished; signing, screenshots and device acceptance remain blocked. Not ready t
   off) as fallback, both free via OpenRouter. A 10-minute Gemma cooldown after a 429/503. Empty-reply safety: no
   silent replies; the app says so and uses Gemma on device where it can. Limits: 15 requests per device and 45 in
   total per day, reset 00:00 UTC. The last live test answered "Hi Vamsi!" (Nemotron; Gemma was rate-limited upstream).
-- **Test build:** `dist/HeySahu-0.9.1-test.apk` (versionName 0.9.1-test, 172,849,229 bytes; `dist/` is not committed).
+- **Test build:** `dist/HeySahu-0.9.2-test.apk` (versionName 0.9.2-test, 172810271 bytes; `dist/` is not committed). Speech-to-text: Android on-device en-IN recognizer when available, sherpa fallback.
   174 app tests and 21 Worker tests pass.
 
 ## Steps

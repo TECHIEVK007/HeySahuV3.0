@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class VoiceEngine { AUTO, KOKORO, PIPER, SYSTEM }
 
+/** Speech-to-text. AUTO = Android on-device en-IN when available, else sherpa (and sherpa again if en-IN is missing). */
+enum class SpeechEngine { AUTO, ANDROID, SHERPA }
+
 data class UserPrefs(
     /** After Sahu speaks, listen a few seconds for a follow-up without the wake word. */
     val followUp: Boolean = true,
@@ -23,6 +26,9 @@ data class UserPrefs(
     val downloadOnMobileData: Boolean = false,
     /** Speak replies with ElevenLabs via Sahu Cloud when online (reply text leaves the phone). */
     val premiumVoice: Boolean = false,
+    val speechEngine: SpeechEngine = SpeechEngine.AUTO,
+    /** Allow Google's online recognizer when no on-device one exists (voice audio is sent to Google). */
+    val googleOnlineStt: Boolean = false,
 )
 
 /** Wake sensitivity slider → keyword-spotter trigger threshold (lower threshold = triggers more easily). */
@@ -55,6 +61,8 @@ class SahuPrefs private constructor(context: Context) {
     fun setWakeSensitivity(x: Float) = save { putFloat("wake_sensitivity", x.coerceIn(0f, 1f)) }
     fun setDownloadOnMobileData(on: Boolean) = save { putBoolean("download_mobile", on) }
     fun setPremiumVoice(on: Boolean) = save { putBoolean("premium_voice", on) }
+    fun setSpeechEngine(e: SpeechEngine) = save { putString("speech_engine", e.name) }
+    fun setGoogleOnlineStt(on: Boolean) = save { putBoolean("google_online_stt", on) }
 
     /** "Delete all data": back to first-launch defaults (onboarding shows again). */
     fun clear() {
@@ -78,6 +86,8 @@ class SahuPrefs private constructor(context: Context) {
         wakeSensitivity = prefs.getFloat("wake_sensitivity", 0.5f),
         downloadOnMobileData = prefs.getBoolean("download_mobile", false),
         premiumVoice = prefs.getBoolean("premium_voice", false),
+        speechEngine = prefs.getString("speech_engine", null)?.let { runCatching { SpeechEngine.valueOf(it) }.getOrNull() } ?: SpeechEngine.AUTO,
+        googleOnlineStt = prefs.getBoolean("google_online_stt", false),
     )
 
     companion object {
