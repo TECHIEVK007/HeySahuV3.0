@@ -34,8 +34,8 @@ TESTING.md, this file).
 - adb installations are checked for readable, plausible-size brain files / required nonempty voice assets, but do not
   have a trusted hosting hash. Actual model compatibility and successful JNI initialization require a phone test.
 - Release keystore creation and Play closed testing (12 testers, 14 days) remain pending. No release key was created.
-- Sahu Cloud isn't deployed yet. Follow `server/sahu-cloud-worker/DEPLOY.md`, then add `sahu.cloud.url` and
-  `sahu.cloud.appKey` to `local.properties` and rebuild. Until then, builds have no built-in cloud brain.
+- Sahu Cloud is deployed at `https://sahu-cloud.saivamsikrishna-2023.workers.dev` (29 Oct 2026). Builds include it when
+  `local.properties` has `SAHU_CLOUD_URL` and `APP_TOKEN` (see `server/sahu-cloud-worker/DEPLOY.md`); 0.9.1-test does.
 - With Sahu Cloud built in, HYBRID/COMMAND_ONLY phones default to Auto with Sahu Cloud; FULL_LOCAL phones default to
   On device. Onboarding, the privacy policy and the data-safety draft describe this; the provider retention/training
   review and the contact email are still open. The 45/day global limit suits a small test group only.

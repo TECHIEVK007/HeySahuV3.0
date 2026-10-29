@@ -1,12 +1,12 @@
 // Sahu Cloud: an OpenAI-compatible /v1/chat/completions proxy in front of OpenRouter free models.
-// The OpenRouter key stays here; the app sends only its random install ID (Bearer) and the app key (X-Sahu-App).
+// The OpenRouter key stays here; the app sends only the app token (X-Sahu-Token) and its random install ID (X-Sahu-Device).
 // Logs carry only a device hash, model, status and latency, never message content.
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const MAX_BODY_BYTES = 32 * 1024;
 const MAX_MESSAGES = 40;
 const MAX_TOKENS = 300;
-const INSTALL_ID = /^[A-Za-z0-9-]{16,64}$/;
+const DEVICE_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const ROLES = new Set(['system', 'user', 'assistant']);
 // Upstream statuses that mean "this model is unavailable", so the fallback model is tried.
 const FALLBACK_STATUSES = new Set([404, 503]);
@@ -19,11 +19,11 @@ export default {
     if (url.pathname === '/health') return configured ? new Response('ok') : error(500, 'Server is misconfigured');
     if (url.pathname !== '/v1/chat/completions') return error(404, 'Not found');
     if (request.method !== 'POST') return error(405, 'Use POST');
-    if (!configured) return error(500, 'Server is misconfigured');
+    if (!configured || !env.APP_TOKEN) return error(500, 'Server is misconfigured'); // no token set: closed, not open
 
-    if (env.APP_KEY && request.headers.get('X-Sahu-App') !== env.APP_KEY) return error(401, 'Unknown app');
-    const installId = (request.headers.get('Authorization') || '').replace(/^Bearer /, '');
-    if (!INSTALL_ID.test(installId)) return error(401, 'Missing install ID');
+    if (request.headers.get('X-Sahu-Token') !== env.APP_TOKEN) return error(401, 'Unknown app');
+    const installId = request.headers.get('X-Sahu-Device') || '';
+    if (!DEVICE_ID.test(installId)) return error(401, 'Missing device ID');
 
     if (Number(request.headers.get('Content-Length')) > MAX_BODY_BYTES) return error(413, 'Request too large');
     const bytes = await request.arrayBuffer();

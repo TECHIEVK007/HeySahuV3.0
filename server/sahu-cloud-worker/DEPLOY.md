@@ -15,8 +15,9 @@ your OpenRouter key, which never leaves the Worker.
   OpenRouter gets `provider.allow_fallbacks = false`.
 - **Logs:** one JSON line per upstream attempt or limit hit: `device` (first 12 hex chars of SHA-256 of the install
   ID), `model`, `status`, `ms`. Never message content.
-- **Identity:** the app sends a random install ID (`Authorization: Bearer …`) and the app key (`X-Sahu-App`). The
-  app key ships inside the APK, so it only keeps out casual misuse. The limits are what actually protect your key.
+- **Identity:** the app sends the app token (`X-Sahu-Token`) and a random install ID (`X-Sahu-Device`, up to 64 of
+  `A-Z a-z 0-9 . _ -`). Without an `APP_TOKEN` secret the Worker refuses every request. The token ships inside the
+  APK, so it only keeps out casual misuse. The limits are what actually protect your key.
 
 ## 1. Deploy the Worker
 
@@ -26,7 +27,7 @@ You need Node 18+ and a free Cloudflare account. Run these from `server/sahu-clo
 npm test                                   # Worker tests, no install needed
 npx wrangler@4 login
 npx wrangler@4 secret put OPENROUTER_API_KEY   # from openrouter.ai/keys
-npx wrangler@4 secret put APP_KEY              # any long random string, e.g. `openssl rand -hex 24`
+npx wrangler@4 secret put APP_TOKEN            # a long random string; pipe it in so it isn't echoed
 npx wrangler@4 deploy
 ```
 
@@ -35,7 +36,7 @@ npx wrangler@4 deploy
 ```sh
 curl https://sahu-cloud.<you>.workers.dev/health    # → ok
 curl -N https://sahu-cloud.<you>.workers.dev/v1/chat/completions \
-  -H "X-Sahu-App: <APP_KEY>" -H "Authorization: Bearer test-install-0000001" \
+  -H "X-Sahu-Token: <APP_TOKEN>" -H "X-Sahu-Device: test-pc-1" \
   -d '{"messages":[{"role":"user","content":"Say hi"}]}'
 ```
 
@@ -46,11 +47,11 @@ Durable Objects use SQLite storage (`new_sqlite_classes`), so this runs on the W
 Add these lines to `local.properties` in the repo root (the file is gitignored), then rebuild:
 
 ```properties
-sahu.cloud.url=https://sahu-cloud.<you>.workers.dev/v1
-sahu.cloud.appKey=<the same APP_KEY>
+SAHU_CLOUD_URL=https://sahu-cloud.<you>.workers.dev
+APP_TOKEN=<the same APP_TOKEN>
 ```
 
-With `sahu.cloud.url` set, Sahu Cloud becomes the default cloud brain until the user picks another one. Phones that
+The build adds `/v1` to the URL if it's missing. With `SAHU_CLOUD_URL` set, Sahu Cloud becomes the default cloud brain until the user picks another one. Phones that
 can run Gemma (FULL_LOCAL) still start in On device mode and use it only after the user switches to Auto or Cloud only;
 HYBRID and COMMAND_ONLY phones start in Auto, so they use Sahu Cloud right away. Its URL,
 model and token fields in Settings can stay blank. If a user enters their own server URL, their own token and model are
@@ -72,7 +73,7 @@ the phone. `npx wrangler@4 tail` shows which model failed and its HTTP status.
 With 45 requests a day in total, Sahu Cloud is sized for a small test group. Raise `GLOBAL_DAILY_LIMIT` (and keep it
 within your OpenRouter free-tier allowance) before a wider rollout.
 
-## Rotating the app key
+## Rotating the app token
 
-`npx wrangler@4 secret put APP_KEY` takes effect at once, and installed builds with the old key start getting 401s
-(they fall back to Gemma). Ship a new build with the new `sahu.cloud.appKey` first.
+`npx wrangler@4 secret put APP_TOKEN` takes effect at once, and installed builds with the old token start getting 401s
+(they fall back to Gemma). Ship a new build with the new `APP_TOKEN` first.

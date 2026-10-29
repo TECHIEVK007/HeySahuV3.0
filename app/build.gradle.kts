@@ -29,8 +29,10 @@ android {
         versionName = "1.0.0"
         // One universal APK, no ABI splits.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
-        buildConfigField("String", "SAHU_CLOUD_URL", "\"${localProp("sahu.cloud.url")}\"")
-        buildConfigField("String", "SAHU_CLOUD_APP_KEY", "\"${localProp("sahu.cloud.appKey")}\"")
+        // The app talks to <url>/v1/chat/completions; add /v1 when local.properties has the bare Worker URL.
+        val sahuUrl = localProp("SAHU_CLOUD_URL").trim().trimEnd('/').let { if (it.isEmpty() || it.endsWith("/v1")) it else "$it/v1" }
+        buildConfigField("String", "SAHU_CLOUD_URL", "\"$sahuUrl\"")
+        buildConfigField("String", "SAHU_CLOUD_TOKEN", "\"${localProp("APP_TOKEN")}\"")
     }
 
     signingConfigs {

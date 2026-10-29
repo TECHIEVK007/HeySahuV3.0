@@ -2,7 +2,7 @@ name = "sahu-cloud"
 main = "src/index.js"
 compatibility_date = "2026-10-01"
 
-# Secrets (wrangler secret put): OPENROUTER_API_KEY, APP_KEY
+# Secrets (wrangler secret put): OPENROUTER_API_KEY, APP_TOKEN
 [vars]
 MODEL = "google/gemma-4-31b-it:free"
 FALLBACK_MODEL = "nvidia/nemotron-3.5-lightning:free"

@@ -39,12 +39,14 @@ class OpenAiCompatibleBrain(
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Accept", "text/event-stream")
-            setRequestProperty("Authorization", "Bearer " + config.apiKey)
+            if (config.provider == CloudProvider.SAHU_CLOUD && config.baseUrl == BuildConfig.SAHU_CLOUD_URL) {
+                // Built-in Sahu Cloud: app token + random install ID (rate limiting). Never sent to a user's own server.
+                setRequestProperty("X-Sahu-Token", BuildConfig.SAHU_CLOUD_TOKEN)
+                setRequestProperty("X-Sahu-Device", config.apiKey)
+            } else {
+                setRequestProperty("Authorization", "Bearer " + config.apiKey)
+            }
             if (config.provider == CloudProvider.OPENROUTER) setRequestProperty("X-Title", "HeySahu")
-            // App key only to the built-in server, never to a user's own URL.
-            if (config.provider == CloudProvider.SAHU_CLOUD && BuildConfig.SAHU_CLOUD_APP_KEY.isNotBlank() &&
-                config.baseUrl == BuildConfig.SAHU_CLOUD_URL.trim().trimEnd('/')
-            ) setRequestProperty("X-Sahu-App", BuildConfig.SAHU_CLOUD_APP_KEY)
         }
         connection = conn
         try {

@@ -30,7 +30,7 @@ const realLog = console.log;
 
 beforeEach(() => {
   env = {
-    APP_KEY: 'app-secret',
+    APP_TOKEN: 'app-secret',
     OPENROUTER_API_KEY: 'or-secret',
     MODEL: 'primary/model:free',
     FALLBACK_MODEL: 'fallback/model:free',
@@ -61,7 +61,7 @@ function call(body = chat, headers = {}, id = ID) {
   return worker.fetch(
     new Request('https://sahu.example/v1/chat/completions', {
       method: 'POST',
-      headers: { 'X-Sahu-App': 'app-secret', Authorization: `Bearer ${id}`, ...headers },
+      headers: { 'X-Sahu-Token': 'app-secret', 'X-Sahu-Device': id, ...headers },
       body: typeof body === 'string' ? body : JSON.stringify(body),
     }),
     env,
@@ -129,10 +129,14 @@ test('refuses to run unless both models are :free', async () => {
   assert.equal(upstreamCalls.length, 0);
 });
 
-test('rejects a wrong app key or a missing install ID', async () => {
-  assert.equal((await call(undefined, { 'X-Sahu-App': 'nope' })).status, 401);
-  assert.equal((await call(undefined, {}, 'short')).status, 401);
-  assert.equal(upstreamCalls.length, 0);
+test('rejects a wrong token or a bad device ID; closed when no token is configured', async () => {
+  assert.equal((await call(undefined, { 'X-Sahu-Token': 'nope' })).status, 401);
+  assert.equal((await call(undefined, {}, '')).status, 401);
+  assert.equal((await call(undefined, {}, 'has space')).status, 401);
+  assert.equal((await call(undefined, {}, 'test-pc-1')).status, 200);
+  delete env.APP_TOKEN;
+  assert.equal((await call(undefined, { 'X-Sahu-Token': '' })).status, 500);
+  assert.equal(upstreamCalls.length, 1);
 });
 
 test('rejects bad bodies; 32 KB cap in bytes', async () => {
