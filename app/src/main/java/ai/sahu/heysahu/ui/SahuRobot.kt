@@ -1,6 +1,7 @@
 package ai.sahu.heysahu.ui
 
 import ai.sahu.heysahu.R
+import ai.sahu.heysahu.core.Mood
 import ai.sahu.heysahu.core.SahuState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -14,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -47,6 +49,10 @@ import kotlin.random.Random
 // The blank visor inside sahu_robot.webp, as fractions of the 1024 px image (measured from the PNG).
 private val VISOR = Rect(left = 0.267f, top = 0.175f, right = 0.730f, bottom = 0.477f)
 private const val FLOAT_PERIOD_S = 3f
+private val CaringPink = Color(0xFFF2A7C3)
+
+private fun glowStops(glow: Color, k: Float) =
+    listOf(Color.White.copy(alpha = 0.55f * k), glow.copy(alpha = 0.85f * k), glow.copy(alpha = 0.25f * k), Color.Transparent)
 /** Head/body boundary (fraction of the image height), just above the neck collar. Head crop = HEAD_RECT. */
 private const val NECK = 0.528f
 /** The head as the launcher/splash icons crop it (design/tools/make_icons.py HEAD), as fractions of the image. */
@@ -68,10 +74,25 @@ fun SahuRobot(
     faceAlpha: Float = 1f,
     blinkOverride: Float? = null,
     bodyAlpha: Float = 1f,
+    mood: Mood = Mood.NEUTRAL,
 ) {
     val image = ImageBitmap.imageResource(R.drawable.sahu_robot)
     val reduceMotion = rememberReduceMotion()
-    val glow by animateColorAsState(state.glowColor, tween(700), label = "glow")
+    // Mood tints only the resting glow; Listening/Thinking/Speaking keep their state colours.
+    val glow by animateColorAsState(if (state == SahuState.Idle && mood == Mood.CARING) CaringPink else state.glowColor, tween(700), label = "glow")
+    val glowStrength by animateFloatAsState(if (mood == Mood.SLEEPY) 0.4f else 1f, tween(1_200), label = "glowStrength")
+    val eyeLift by animateFloatAsState(
+        when (mood) { Mood.EXCITED -> 0.62f; Mood.CARING -> 0.3f; Mood.SLEEPY -> 0.06f; else -> 0.5f }, tween(600), label = "eyeLift",
+    )
+    val smile by animateFloatAsState(
+        when (mood) { Mood.EXCITED -> 0.07f; Mood.CARING -> 0.035f; Mood.SLEEPY -> 0.012f; else -> 0.045f }, tween(600), label = "smile",
+    )
+    val floatDp by animateFloatAsState(
+        when (mood) { Mood.EXCITED -> 12f; Mood.CARING -> 4f; Mood.SLEEPY -> 2.5f; else -> 6f }, tween(800), label = "float",
+    )
+    val period by rememberUpdatedState(
+        when (mood) { Mood.EXCITED -> 1.4f; Mood.CARING -> 4.5f; Mood.SLEEPY -> 5f; else -> FLOAT_PERIOD_S },
+    )
     // Expressions cross-fade by weight, so state changes morph instead of snapping.
     val idleW by animateFloatAsState(if (state == SahuState.Idle) 1f else 0f, tween(350), label = "idle")
     val listenW by animateFloatAsState(if (state == SahuState.Listening) 1f else 0f, tween(350), label = "listen")
@@ -80,9 +101,15 @@ fun SahuRobot(
     val errorW by animateFloatAsState(if (state is SahuState.Error) 1f else 0f, tween(350), label = "error")
 
     var time by remember { mutableFloatStateOf(0f) }
+    var phase by remember { mutableFloatStateOf(0f) } // float cycle; advanced per frame so a period change never jumps
     LaunchedEffect(Unit) {
         val start = withFrameNanos { it }
-        while (true) withFrameNanos { time = (it - start) / 1_000_000_000f }
+        var last = start
+        while (true) withFrameNanos {
+            time = (it - start) / 1_000_000_000f
+            phase += (it - last) / 1_000_000_000f * 2f * PI.toFloat() / period
+            last = it
+        }
     }
     val blink = remember { Animatable(0f) }
     LaunchedEffect(reduceMotion, blinkOverride != null) {
@@ -102,8 +129,8 @@ fun SahuRobot(
         mouth.animateTo(0.25f, tween(260))
     }
     val voiceLevel by animateFloatAsState(speakLevel ?: 0f, tween(60), label = "voice")
-    val floatPx = if (reduceMotion) 0f else with(LocalDensity.current) { 6.dp.toPx() }
-    val bob = { sin(time * 2f * PI.toFloat() / FLOAT_PERIOD_S) } // -1..1
+    val floatPx = if (reduceMotion) 0f else with(LocalDensity.current) { floatDp.dp.toPx() }
+    val bob = { sin(phase) } // -1..1
 
     Box(modifier.aspectRatio(1f)) {
         Canvas(Modifier.matchParentSize().graphicsLayer { alpha = bodyAlpha }) {
@@ -119,7 +146,7 @@ fun SahuRobot(
             withTransform({ scale(1f, 0.14f, pivot = c) }) {
                 drawCircle(
                     Brush.radialGradient(
-                        listOf(Color.White.copy(alpha = 0.55f), glow.copy(alpha = 0.85f), glow.copy(alpha = 0.25f), Color.Transparent),
+                        glowStops(glow, glowStrength * if (mood == Mood.CARING) 0.75f + 0.25f * sin(time * 2f * PI.toFloat() / 4.5f) else 1f),
                         c, w / 2,
                     ),
                     radius = w / 2, center = c,
@@ -144,7 +171,7 @@ fun SahuRobot(
                     max(mouth.value, fallback)
                 }
                 val f = faceAlpha
-                drawFace(v, time, blinkOverride ?: blink.value, level, mouthOpen, idleW * f, listenW * f, thinkW * f, speakW * f, errorW * f)
+                drawFace(v, time, blinkOverride ?: blink.value, level, mouthOpen, eyeLift, smile, idleW * f, listenW * f, thinkW * f, speakW * f, errorW * f)
             }
         }
     }
@@ -152,6 +179,7 @@ fun SahuRobot(
 
 private fun DrawScope.drawFace(
     v: Rect, t: Float, blink: Float, micLevel: Float, mouthOpen: Float,
+    eyeLift: Float, smile: Float,
     idleW: Float, listenW: Float, thinkW: Float, speakW: Float, errorW: Float,
 ) {
     val ew = v.width * 0.17f // eye width
@@ -167,13 +195,13 @@ private fun DrawScope.drawFace(
         eyes.forEach { x ->
             glowStroke(Path().apply {
                 moveTo(x - ew / 2, eyeY + ew * 0.12f)
-                quadraticTo(x, eyeY - ew * 0.5f * lift, x + ew / 2, eyeY + ew * 0.12f)
+                quadraticTo(x, eyeY - ew * eyeLift * lift, x + ew / 2, eyeY + ew * 0.12f)
             }, Cyan, stroke, arcW)
         }
     }
     if (idleW > 0.01f) glowStroke(Path().apply {
         moveTo(v.center.x - v.width * 0.05f, mouthY)
-        quadraticTo(v.center.x, mouthY + v.width * 0.045f, v.center.x + v.width * 0.05f, mouthY)
+        quadraticTo(v.center.x, mouthY + v.width * smile, v.center.x + v.width * 0.05f, mouthY)
     }, Cyan, stroke * 0.85f, idleW)
 
     // Listening: wide oval eyes that swell with the mic level, little "o" mouth.

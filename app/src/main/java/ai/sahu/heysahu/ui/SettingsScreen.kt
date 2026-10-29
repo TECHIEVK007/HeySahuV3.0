@@ -5,6 +5,7 @@ import ai.sahu.heysahu.brain.CloudProvider
 import ai.sahu.heysahu.brain.CloudSettings
 import ai.sahu.heysahu.core.BrainTier
 import ai.sahu.heysahu.core.DeviceProfile
+import ai.sahu.heysahu.core.SahuPrefs
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -144,6 +145,21 @@ fun SettingsScreen(onClose: () -> Unit) {
                 }
                 SecretField("Access token", prefs.sahuTokenHint, onSave = { settings.saveSecret(CloudProvider.SAHU_CLOUD, it) }) {
                     settings.removeSecret(CloudProvider.SAHU_CLOUD)
+                }
+            }
+
+            Section("Conversation") {
+                val followUp by remember { SahuPrefs.get(context) }.followUp.collectAsState()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Follow-up listening", color = TextPrimary, fontSize = 15.sp)
+                        Text("After Sahu speaks, keep listening for 5 seconds so you can reply without the wake word.", color = TextDim, fontSize = 12.sp)
+                    }
+                    Switch(
+                        checked = followUp,
+                        onCheckedChange = { SahuPrefs.get(context).setFollowUp(it) },
+                        colors = SwitchDefaults.colors(checkedTrackColor = Cyan, checkedThumbColor = Bg),
+                    )
                 }
             }
 

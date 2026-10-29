@@ -3,7 +3,14 @@ package ai.sahu.heysahu.ui
 import ai.sahu.heysahu.BuildConfig
 import ai.sahu.heysahu.R
 import ai.sahu.heysahu.brain.BrainHelp
+import ai.sahu.heysahu.core.Mood
+import ai.sahu.heysahu.core.Moods
+import ai.sahu.heysahu.safety.Helpline
 import ai.sahu.heysahu.tools.ConfirmCard
+import ai.sahu.heysahu.voice.Greeter
+import androidx.compose.runtime.produceState
+import java.time.LocalTime
+import kotlinx.coroutines.delay
 import android.content.ClipData
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
@@ -111,6 +118,15 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
     val ttsName by vm.ttsName.collectAsStateWithLifecycle()
     val confirmCard by vm.confirmCard.collectAsStateWithLifecycle()
     val replySource by vm.replySource.collectAsStateWithLifecycle()
+    val mood by vm.mood.collectAsStateWithLifecycle()
+    val crisisHelpline by vm.crisisHelpline.collectAsStateWithLifecycle()
+    val now by produceState(LocalTime.now()) {
+        while (true) {
+            delay(60_000)
+            value = LocalTime.now()
+        }
+    }
+    val scope = rememberCoroutineScope()
     var showSettings by rememberSaveable { mutableStateOf(false) }
     val permissionAsk by vm.permissionAsk.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -126,6 +142,7 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
         Crossfade(showIntro, animationSpec = if (reduceMotion) snap() else tween(250), label = "intro") { intro ->
             if (intro) {
                 IntroScreen(onDone = {
+                    if (!introShown) scope.launch { Greeter.greet(context) } // once per cold start
                     introShown = true
                     showIntro = false
                 })
@@ -136,6 +153,11 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
             confirmCard = confirmCard,
             replySource = replySource,
             onSettings = { showSettings = true },
+            mood = if (state == SahuState.Idle) Moods.effective(mood, now) else mood,
+            onPlanDay = { withMic { WakeService.inject(context, "plan my day") } },
+            onLetsTalk = { withMic { WakeService.startConversation(context) } },
+            crisisHelpline = crisisHelpline,
+            onCloseCrisis = vm::dismissCrisisCard,
             onConfirm = { yes -> WakeService.answer(context, yes) },
             onTab = { tab = it },
             onTalk = { withMic { WakeService.talk(context) } },
@@ -273,6 +295,11 @@ fun CoreContent(
     onConfirm: (Boolean) -> Unit = {},
     replySource: String = "on device",
     onSettings: () -> Unit = {},
+    mood: Mood = Mood.NEUTRAL,
+    onPlanDay: () -> Unit = {},
+    onLetsTalk: () -> Unit = {},
+    crisisHelpline: Helpline? = null,
+    onCloseCrisis: () -> Unit = {},
     onToggleWake: () -> Unit,
     onDebugCycle: () -> Unit,
 ) {
@@ -281,10 +308,15 @@ fun CoreContent(
             TopBar(profile, lastWake, ttsName, onDebugCycle, onSettings)
             when (tab) {
                 Tab.Home -> Box(Modifier.weight(1f)) {
-                    HomeContent(state, caption, amplitude, wakeRunning, notice, wordPulse, speakLevel, replySource, onTalk, onToggleWake)
-                    // Over the cards + mic row; the robot stays visible above it.
-                    confirmCard?.let {
-                        ConfirmCardView(it, onConfirm, Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp))
+                    HomeContent(
+                        state, caption, amplitude, wakeRunning, notice, wordPulse, speakLevel, replySource, onTalk, onToggleWake,
+                        mood, onPlanDay, onLetsTalk,
+                    )
+                    // Over the cards + mic row; the robot stays visible above it. Crisis support takes priority.
+                    val overlay = Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp)
+                    when {
+                        crisisHelpline != null -> CrisisCardView(crisisHelpline, onCloseCrisis, overlay)
+                        confirmCard != null -> ConfirmCardView(confirmCard, onConfirm, overlay)
                     }
                 }
                 Tab.Chats -> ChatsScreen()

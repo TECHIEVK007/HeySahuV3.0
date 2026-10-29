@@ -84,7 +84,8 @@ class WakeService : Service() {
                 AppState.reschedule()
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
             }
-            ACTION_TALK -> p.talk()
+            ACTION_TALK -> p.talk(startConversation = intent.getBooleanExtra(EXTRA_CONVERSATION, false))
+            ACTION_INJECT -> intent.getStringExtra(EXTRA_TEXT)?.let(p::inject)
         }
         // Not sticky: a system restart would be a background start, which Android 14+ forbids for the mic.
         return START_NOT_STICKY
@@ -140,6 +141,19 @@ class WakeService : Service() {
         private const val ACTION_WAKE_ON = "ai.sahu.heysahu.WAKE_ON"
         private const val ACTION_WAKE_OFF = "ai.sahu.heysahu.WAKE_OFF"
         private const val ACTION_ANSWER = "ai.sahu.heysahu.ANSWER"
+        private const val ACTION_INJECT = "ai.sahu.heysahu.INJECT"
+        private const val EXTRA_TEXT = "text"
+        private const val EXTRA_CONVERSATION = "conversation"
+
+        /** "Let's talk": a continuous conversation until silence or "bye". Visible UI only. */
+        fun startConversation(context: Context) = ContextCompat.startForegroundService(
+            context, Intent(context, WakeService::class.java).setAction(ACTION_TALK).putExtra(EXTRA_CONVERSATION, true),
+        )
+
+        /** Handle [text] as a spoken request (card buttons, e.g. "plan my day"). Visible UI only. */
+        fun inject(context: Context, text: String) = ContextCompat.startForegroundService(
+            context, Intent(context, WakeService::class.java).setAction(ACTION_INJECT).putExtra(EXTRA_TEXT, text),
+        )
         private const val EXTRA_YES = "yes"
 
         /** Yes/No tapped on the confirm card. The service is running whenever a card is shown. */

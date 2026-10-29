@@ -58,7 +58,11 @@ class SherpaAsr(assets: AssetManager) {
     private var samplesSeen = 0L
     private var speechSeen = false
 
-    fun begin() {
+    private var noSpeechTimeoutMs = VoiceConfig.NO_SPEECH_TIMEOUT_MS
+
+    /** [noSpeechTimeoutMs]: give up if no speech starts within this time (follow-ups and conversations differ). */
+    fun begin(noSpeechTimeoutMs: Int = VoiceConfig.NO_SPEECH_TIMEOUT_MS) {
+        this.noSpeechTimeoutMs = noSpeechTimeoutMs
         stream?.release()
         stream = recognizer.createStream("")
         vad.reset()
@@ -84,7 +88,7 @@ class SherpaAsr(assets: AssetManager) {
         val silenceEnded = speechSeen && !vad.empty()
         return when {
             silenceEnded || elapsedMs >= VoiceConfig.MAX_UTTERANCE_MS -> finish(s, byTimeout = !silenceEnded)
-            !speechSeen && elapsedMs >= VoiceConfig.NO_SPEECH_TIMEOUT_MS -> AsrStep.NoSpeech
+            !speechSeen && elapsedMs >= noSpeechTimeoutMs -> AsrStep.NoSpeech
             else -> AsrStep.Partial(recognizer.getResult(s).text.trim())
         }
     }

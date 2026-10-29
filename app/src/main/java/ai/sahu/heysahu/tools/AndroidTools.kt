@@ -78,6 +78,7 @@ fun androidTools(context: Context): ToolRegistry {
             SetAlarmTool(launcher), SetTimerTool(launcher), OpenAppTool(context, launcher),
             CallContactTool(context, launcher), MessageContactTool(context, launcher),
             NavigateTool(launcher), AddCalendarEventTool(launcher), OpenSettingsPanelTool(launcher),
+            PlanMyDayTool(context),
         )
     )
 }
@@ -355,4 +356,48 @@ object Actions {
 
     fun registry(context: Context): ToolRegistry = registry ?: androidTools(context.applicationContext).also { registry = it }
     fun agent(context: Context): ActionAgent = agent ?: ActionAgent(registry(context)).also { agent = it }
+}
+
+/** Reads today's remaining calendar events and the next alarm, then says a short plan. */
+class PlanMyDayTool(private val context: Context) : Tool {
+    override val name = "plan_my_day"
+    override val description = "Summarise the user's remaining calendar events today and their next alarm."
+    override val parameters = emptyList<ToolParam>()
+    override val risk = Risk.LOW
+
+    override suspend fun prepare(args: Map<String, String>): Plan {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+            return Plan.NeedsPermission(Manifest.permission.READ_CALENDAR, "I need to read your calendar to plan your day.")
+        }
+        return Plan.Ready("Checking your day") {
+            val now = LocalDateTime.now()
+            val events = withContext(Dispatchers.IO) { todayEvents(now) }
+            val alarm = context.getSystemService(android.app.AlarmManager::class.java)?.nextAlarmClock?.triggerTime
+                ?.let { LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(it), ZoneId.systemDefault()) }
+            ToolResult(true, DayPlan.speech(events, alarm, now))
+        }
+    }
+
+    private fun todayEvents(now: LocalDateTime): List<DayPlan.Event> {
+        val zone = ZoneId.systemDefault()
+        val start = now.toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = now.toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val out = mutableListOf<DayPlan.Event>()
+        CalendarContract.Instances.query(
+            context.contentResolver,
+            arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY),
+            start, end,
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val allDay = c.getInt(3) == 1
+                out += DayPlan.Event(
+                    title = c.getString(0)?.takeIf { it.isNotBlank() } ?: "an event",
+                    start = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(c.getLong(1)), zone),
+                    end = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(c.getLong(2)), zone),
+                    allDay = allDay,
+                )
+            }
+        }
+        return out
+    }
 }

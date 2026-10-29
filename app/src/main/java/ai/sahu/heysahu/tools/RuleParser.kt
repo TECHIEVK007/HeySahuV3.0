@@ -10,6 +10,7 @@ object RuleParser {
     private val LEAD = r("^(?:(?:hey )?(?:sahu|sahana)[, ]+)?(?:okay[, ]+|ok[, ]+)?(?:please )?(?:can you |could you |would you |will you )?")
     private val TRAIL = r("(?: please| for me| now)+$")
 
+    private val PLAN_DAY = r("^(?:plan my day|what(?:'s| is| does) my (?:day|schedule)(?: look like)?(?: today)?|what do i have (?:on )?today|what's on (?:my calendar|my schedule) today|my day)$")
     private val TIME = r("^(?:what(?:'s| is) the time|what time is it|tell me the time|time please)")
     private val DATE = r("^(?:what(?:'s| is) (?:the |today's )?date|what day is (?:it|today)|what's today)")
     private val BATTERY = r("\\bbattery\\b")
@@ -33,6 +34,7 @@ object RuleParser {
         val t = Parsing.normalize(text).replace(LEAD, "").replace(TRAIL, "").trim()
         if (t.isEmpty()) return null
 
+        if (PLAN_DAY.containsMatchIn(t)) return ToolCall("plan_my_day")
         if (TIME.containsMatchIn(t)) return ToolCall("current_time")
         if (DATE.containsMatchIn(t)) return ToolCall("current_date")
         if (BATTERY.containsMatchIn(t) && t.split(' ').size <= 8) return ToolCall("battery_level")

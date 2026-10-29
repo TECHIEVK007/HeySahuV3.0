@@ -1,6 +1,7 @@
 package ai.sahu.heysahu.core
 
 import ai.sahu.heysahu.brain.BrainHelp
+import ai.sahu.heysahu.safety.Helpline
 import ai.sahu.heysahu.tools.ConfirmCard
 import ai.sahu.heysahu.voice.VoiceConfig
 import ai.sahu.heysahu.wake.WakeDetection
@@ -46,6 +47,11 @@ object SahuBus {
     val ttsName = MutableStateFlow("—")
     /** Where the current/last reply comes from ("on device", "Sahu Cloud", "OpenRouter"); shown in the status pill. */
     val replySource = MutableStateFlow("on device")
+    /** Sahu's own bounded mood (visual only); reset to NEUTRAL after Moods.MOOD_TTL_MS by the ViewModel. */
+    val mood = MutableStateFlow(Mood.NEUTRAL)
+    fun setMood(m: Mood) { mood.value = m }
+    /** Crisis support card (helpline with tap-to-dial) until the user closes it. */
+    val crisisHelpline = MutableStateFlow<Helpline?>(null)
     /** HIGH-risk action waiting for yes / no. */
     val confirmCard = MutableStateFlow<ConfirmCard?>(null)
     val permissionAsk = MutableStateFlow<PermissionAsk?>(null)
@@ -73,6 +79,12 @@ class SahuViewModel : ViewModel() {
     val ttsName: StateFlow<String> = SahuBus.ttsName.asStateFlow()
     val confirmCard: StateFlow<ConfirmCard?> = SahuBus.confirmCard.asStateFlow()
     val replySource: StateFlow<String> = SahuBus.replySource.asStateFlow()
+    val mood: StateFlow<Mood> = SahuBus.mood.asStateFlow()
+    val crisisHelpline: StateFlow<Helpline?> = SahuBus.crisisHelpline.asStateFlow()
+
+    fun dismissCrisisCard() {
+        SahuBus.crisisHelpline.value = null
+    }
     val permissionAsk: StateFlow<PermissionAsk?> = SahuBus.permissionAsk.asStateFlow()
 
     fun dismissPermissionAsk(granted: Boolean) {
@@ -85,6 +97,15 @@ class SahuViewModel : ViewModel() {
     }
 
     init {
+        viewModelScope.launch {
+            // Moods are bounded: they fade back to neutral.
+            SahuBus.mood.collectLatest {
+                if (it != Mood.NEUTRAL) {
+                    delay(Moods.MOOD_TTL_MS)
+                    SahuBus.mood.compareAndSet(it, Mood.NEUTRAL)
+                }
+            }
+        }
         viewModelScope.launch {
             SahuBus.notice.collectLatest {
                 if (it != null) {

@@ -1,6 +1,7 @@
 package ai.sahu.heysahu.ui
 
 import ai.sahu.heysahu.R
+import ai.sahu.heysahu.core.Mood
 import ai.sahu.heysahu.core.SahuState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -12,6 +13,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,6 +80,9 @@ fun HomeContent(
     replySource: String,
     onTalk: () -> Unit,
     onToggleWake: () -> Unit,
+    mood: Mood = Mood.NEUTRAL,
+    onPlanDay: () -> Unit = {},
+    onLetsTalk: () -> Unit = {},
 ) {
     // Real mic level; only meaningful while the mic is open (it's 0 otherwise).
     val level by animateFloatAsState(amplitude, label = "level")
@@ -90,7 +95,7 @@ fun HomeContent(
         ) {
             // The robot takes whatever height is left, so small screens shrink it rather than clip the controls.
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                SahuRobot(state, level, wordPulse, speakLevel, Modifier.size(min(min(maxWidth * if (wide) 0.7f else 0.74f, maxHeight), if (wide) 460.dp else 380.dp)))
+                SahuRobot(state, level, wordPulse, speakLevel, mood = mood, modifier = Modifier.size(min(min(maxWidth * if (wide) 0.7f else 0.74f, maxHeight), if (wide) 460.dp else 380.dp)))
             }
             Text(
                 buildAnnotatedString {
@@ -113,8 +118,8 @@ fun HomeContent(
             StatusPill(state, wakeRunning, notice, replySource)
             Spacer(Modifier.height(if (short) 12.dp else 20.dp))
             Row(Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ActionCard(rememberVectorPainter(Icons.Outlined.DateRange), Cyan, "Plan my day", Modifier.weight(1f))
-                ActionCard(painterResource(R.drawable.ic_chat), Amber, "Let’s talk", Modifier.weight(1f))
+                ActionCard(rememberVectorPainter(Icons.Outlined.DateRange), Cyan, "Plan my day", Modifier.weight(1f), onPlanDay)
+                ActionCard(painterResource(R.drawable.ic_chat), Amber, "Let’s talk", Modifier.weight(1f), onLetsTalk)
             }
             Spacer(Modifier.height(if (short) 12.dp else 20.dp))
             MicRow(wakeRunning, level, onTalk, onToggleWake)
@@ -150,15 +155,15 @@ private fun StatusPill(state: SahuState, wakeRunning: Boolean, notice: String?, 
     }
 }
 
-/** Placeholder: no action yet. */
 @Composable
-private fun ActionCard(icon: Painter, tint: Color, label: String, modifier: Modifier) {
+private fun ActionCard(icon: Painter, tint: Color, label: String, modifier: Modifier, onClick: () -> Unit) {
     Row(
         modifier
             .height(56.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(CardBg)
             .border(1.dp, CardOutline, RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

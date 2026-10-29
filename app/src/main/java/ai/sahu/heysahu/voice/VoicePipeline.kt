@@ -4,7 +4,17 @@ import ai.sahu.heysahu.brain.BrainException
 import ai.sahu.heysahu.brain.BrainOut
 import ai.sahu.heysahu.brain.ReplySource
 import ai.sahu.heysahu.brain.ToolSpec
+import ai.sahu.heysahu.brain.Persona
+import ai.sahu.heysahu.core.Emotion
+import ai.sahu.heysahu.core.EmotionRules
+import ai.sahu.heysahu.core.Moods
 import ai.sahu.heysahu.core.PermissionAsk
+import ai.sahu.heysahu.core.SahuPrefs
+import ai.sahu.heysahu.safety.CrisisDetector
+import ai.sahu.heysahu.safety.Helplines
+import android.telephony.TelephonyManager
+import java.util.Locale
+import kotlinx.coroutines.withTimeoutOrNull
 import ai.sahu.heysahu.tools.ActionAgent
 import ai.sahu.heysahu.tools.ActionUi
 import ai.sahu.heysahu.tools.Actions
@@ -62,6 +72,13 @@ class VoicePipeline(
     @Volatile private var running = false
     @Volatile private var resetWake = false
     @Volatile private var talkRequested = false
+
+    /** Why the next turn listens without a wake word or tap. */
+    private enum class Listen { NONE, ANSWER, FOLLOW_UP }
+    @Volatile private var nextListen = Listen.NONE
+    /** "Let's talk": keep listening after every reply until silence or "bye". */
+    @Volatile private var conversation = false
+    private val prefs = SahuPrefs.get(context)
     @Volatile var wakeEnabled = false
         set(value) {
             if (value && !field) resetWake = true
@@ -91,18 +108,28 @@ class VoicePipeline(
     val isWaiting get() = mode == Mode.WAITING && !talkRequested
 
     /** Main thread, from the confirm card: answer the pending yes/no question as if it had been spoken. */
-    fun answer(yes: Boolean) {
+    fun answer(yes: Boolean) = inject(if (yes) "yes" else "no")
+
+    /** Main thread: handle [text] as if it had just been spoken (card buttons). Drops any listening in progress. */
+    fun inject(text: String) {
         val t = synchronized(modeLock) {
             mode = Mode.BUSY
-            turn.incrementAndGet() // drops any listening already in progress for the answer
+            turn.incrementAndGet()
         }
         talkRequested = false
-        respond(if (yes) "yes" else "no", t)
+        nextListen = Listen.NONE
+        respond(text, t)
     }
 
-    /** Main thread. Start a turn now without a wake word, or cancel the turn in progress. */
-    fun talk() {
-        if (mode == Mode.WAITING) talkRequested = true else cancelTurn()
+    /** Main thread. Start a turn now without a wake word, or cancel the turn in progress. [startConversation]: "Let's talk". */
+    fun talk(startConversation: Boolean = false) {
+        if (mode == Mode.WAITING) {
+            conversation = startConversation
+            nextListen = if (startConversation) Listen.FOLLOW_UP else Listen.NONE
+            talkRequested = true
+        } else {
+            cancelTurn()
+        }
     }
 
     fun start() {
@@ -153,6 +180,7 @@ class VoicePipeline(
             val buf = FloatArray(VoiceConfig.CHUNK)
             var myTurn = 0
             var turnAt = 0L
+            var listenKind = Listen.NONE
             var trigger = ""
             var lastPartial = ""
             while (running) {
@@ -182,10 +210,22 @@ class VoicePipeline(
                         if (detection == null && !talkRequested) continue
                         talkRequested = false
                         myTurn = turn.incrementAndGet()
-                        trigger = if (detection != null) "wake" else "tap"
+                        listenKind = if (detection != null) Listen.NONE else nextListen
+                        nextListen = Listen.NONE
+                        trigger = if (detection != null) "wake" else when (listenKind) {
+                            Listen.FOLLOW_UP -> if (conversation) "conversation" else "follow-up"
+                            Listen.ANSWER -> "answer"
+                            Listen.NONE -> "tap"
+                        }
                         turnAt = SystemClock.elapsedRealtime()
                         lastPartial = ""
-                        asr.begin()
+                        asr.begin(
+                            when {
+                                listenKind != Listen.FOLLOW_UP -> VoiceConfig.NO_SPEECH_TIMEOUT_MS
+                                conversation -> VoiceConfig.CONVERSATION_SILENCE_MS
+                                else -> VoiceConfig.FOLLOW_UP_LISTEN_MS
+                            }
+                        )
                         mode = Mode.ASR
                         val t = myTurn
                         onMain(t) {
@@ -212,11 +252,17 @@ class VoicePipeline(
                             }
                             AsrStep.NoSpeech -> {
                                 if (!setModeIf(t, Mode.BUSY)) continue
-                                Log.i(TAG, "no speech within ${VoiceConfig.NO_SPEECH_TIMEOUT_MS} ms of $trigger")
+                                Log.i(TAG, "no speech after $trigger")
+                                val kind = listenKind
                                 onMain(t) {
-                                    memory.clearPending() // an unanswered question means no
-                                    actions.clearPending(ui)
-                                    endTurn(notice = "Didn’t catch that")
+                                    if (kind == Listen.FOLLOW_UP) {
+                                        conversation = false // silence ends a follow-up window or a conversation, quietly
+                                        endTurn()
+                                    } else {
+                                        memory.clearPending() // an unanswered question means no
+                                        actions.clearPending(ui)
+                                        endTurn(notice = "Didn’t catch that")
+                                    }
                                 }
                             }
                         }
@@ -252,13 +298,25 @@ class VoicePipeline(
         turnJob = scope.launch {
             val brain = Brains.get(context)
             try {
+                // Safety first, before anything else (pending questions included).
+                if (CrisisDetector.isCrisis(text) { msg -> crisisCheck(brain, msg) }) return@launch respondToCrisis(text)
+                if (conversation && GOODBYE.containsMatchIn(text.lowercase())) {
+                    conversation = false
+                    val said = speak(flowOf("Bye for now! Talk soon."))
+                    store.saveTurn(text, said.text)
+                    if (finishSpeaking(said)) endTurn()
+                    return@launch
+                }
+                val emotion = emotionOf(brain, text)
+                if (emotion != Emotion.NEUTRAL) SahuBus.setMood(Moods.forEmotion(emotion))
+
                 // Answers to Sahu's questions, memory commands and rule-matched actions never reach the LLM.
                 actions.answerPending(text, ui)?.let { return@launch finishAction(text, it) }
                 SahuBus.replySource.value = ReplySource.ON_DEVICE.label // until the brain router picks a source
                 memory.handle(text)?.let { r ->
                     val said = speak(flowOf(r.speech))
                     store.saveTurn(text, said.text)
-                    if (finishSpeaking(said)) endTurn(listenAgain = r.listenForAnswer)
+                    if (finishSpeaking(said)) afterReply(question = r.listenForAnswer)
                     return@launch
                 }
 
@@ -266,9 +324,11 @@ class VoicePipeline(
 
                 val facts = store.search(text, 5)
                 store.markUsed(facts)
+                // A short note about how the user seems helps the reply's tone; history keeps the same text so the KV cache matches.
+                val prompt = emotion.promptNote?.let { "($it) $text" } ?: text
                 var call: BrainOut.Call? = null
                 val said = speak(
-                    brain.reply(Brains.history.toList(), text, facts.map { it.text }, toolSpecs).transformWhile { out ->
+                    brain.reply(Brains.history.toList(), prompt, facts.map { it.text }, toolSpecs).transformWhile { out ->
                         when (out) {
                             is BrainOut.Text -> { emit(out.text); true }
                             is BrainOut.Call -> { call = out; false } // stop generating; run it under the risk rules
@@ -284,7 +344,7 @@ class VoicePipeline(
                     speaker.stop()
                     return@launch endTurn(notice = "No reply")
                 }
-                Brains.history += Turn(text, said.text)
+                Brains.history += Turn(prompt, said.text)
                 while (Brains.history.size > Brains.MAX_HISTORY) Brains.history.removeAt(0)
                 // Ask the LLM about a memorable fact while the reply is still playing.
                 val question = async { memory.suggest(brain, text) }
@@ -292,8 +352,8 @@ class VoicePipeline(
                 val q = question.await()
                 store.saveTurn(text, listOfNotNull(said.text, q).joinToString(" "))
                 if (!ok) return@launch
-                if (q == null) return@launch endTurn()
-                if (finishSpeaking(speak(flowOf(q)))) endTurn(listenAgain = true)
+                if (q == null) return@launch afterReply(question = false)
+                if (finishSpeaking(speak(flowOf(q)))) afterReply(question = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: BrainException) {
@@ -320,9 +380,49 @@ class VoicePipeline(
             delay(VoiceConfig.ERROR_SHOW_MS)
             endTurn()
         } else {
-            endTurn(listenAgain = o.listenForAnswer)
+            afterReply(question = o.listenForAnswer)
         }
     }
+
+    /** After a spoken reply: listen for the answer to a question, or (follow-up mode / conversation) for more. */
+    private fun afterReply(question: Boolean) = endTurn(
+        listen = when {
+            question -> Listen.ANSWER
+            conversation || prefs.followUp.value -> Listen.FOLLOW_UP
+            else -> Listen.NONE
+        }
+    )
+
+    /** One-word on-device check for ambiguous crisis phrases; null (= treat as crisis) if unavailable or slow. */
+    private suspend fun crisisCheck(brain: ai.sahu.heysahu.brain.Brain, text: String): Boolean? =
+        withTimeoutOrNull(3_000) { CrisisDetector.parseCheck(brain.complete(Persona.CRISIS_CHECK_PROMPT, "Message: \"$text\"")) }
+
+    /** Calm, supportive, never ends the conversation: helpline card on screen, and Sahu keeps listening. */
+    private suspend fun respondToCrisis(text: String) {
+        Log.i(TAG, "crisis support shown")
+        val helpline = Helplines.forCountry(country())
+        memory.clearPending()
+        actions.clearPending(ui)
+        SahuBus.setMood(ai.sahu.heysahu.core.Mood.CARING)
+        SahuBus.crisisHelpline.value = helpline
+        SahuBus.replySource.value = ReplySource.ON_DEVICE.label
+        val said = speak(flowOf(CrisisDetector.response(helpline)))
+        store.saveTurn(text, said.text)
+        Brains.history += Turn(text, said.text) // the brain sees this context on the next turn
+        conversation = true // keep the conversation open (ends only on long silence or "bye")
+        if (finishSpeaking(said)) endTurn(listen = Listen.FOLLOW_UP)
+    }
+
+    /** Keyword rules, then (only if they're unsure and the user talks about feelings) a quick one-word model tag. */
+    private suspend fun emotionOf(brain: ai.sahu.heysahu.brain.Brain, text: String): Emotion {
+        val byRules = EmotionRules.classify(text)
+        if (byRules != Emotion.NEUTRAL || !EmotionRules.worthModelCheck(text)) return byRules
+        return withTimeoutOrNull(1_500) { Emotion.fromTag(brain.complete(Persona.EMOTION_PROMPT, "Message: \"$text\"")) } ?: Emotion.NEUTRAL
+    }
+
+    private fun country(): String? =
+        context.getSystemService(TelephonyManager::class.java)?.networkCountryIso?.takeIf { it.isNotBlank() }
+            ?: Locale.getDefault().country.takeIf { it.isNotBlank() }
 
     private class Said(val text: String, val end: CompletableDeferred<String?>)
 
@@ -368,21 +468,25 @@ class VoicePipeline(
         speaker.stop()
         memory.clearPending()
         actions.clearPending(ui)
+        conversation = false
         endTurn()
     }
 
-    /** [listenAgain]: Sahu asked a question, so start listening for the answer right away. */
-    private fun endTurn(notice: String? = null, listenAgain: Boolean = false) {
+    /** [listen]: start listening again right away (an answer to Sahu's question, or a follow-up). */
+    private fun endTurn(notice: String? = null, listen: Listen = Listen.NONE) {
         if (notice != null) SahuBus.notice.value = notice
         SahuBus.speakLevel.value = null
         SahuBus.set(SahuState.Idle)
         resetWake = true
+        if (listen != Listen.FOLLOW_UP) conversation = false
         synchronized(modeLock) { mode = Mode.WAITING }
-        if (listenAgain) talkRequested = true else if (!wakeEnabled) onIdle()
+        nextListen = listen
+        if (listen != Listen.NONE) talkRequested = true else if (!wakeEnabled) onIdle()
     }
 
     private companion object {
         const val TAG = "SahuVoice"
+        val GOODBYE = Regex("^(ok(ay)? )?(bye|goodbye|good bye|bye bye|see you|that's all|that is all|good night|stop talking|we're done)\\b")
 
         // The ASR model emits upper-case text without punctuation.
         fun pretty(text: String) = text.lowercase().replaceFirstChar { it.uppercase() }

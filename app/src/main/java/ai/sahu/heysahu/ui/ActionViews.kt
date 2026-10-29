@@ -2,6 +2,8 @@ package ai.sahu.heysahu.ui
 
 import ai.sahu.heysahu.R
 import ai.sahu.heysahu.core.PermissionAsk
+import ai.sahu.heysahu.safety.Helpline
+import androidx.compose.ui.graphics.Color
 import ai.sahu.heysahu.tools.ConfirmCard
 import android.app.Activity
 import android.content.Intent
@@ -91,6 +93,36 @@ fun ConfirmCardView(card: ConfirmCard, onAnswer: (Boolean) -> Unit, modifier: Mo
         }
         Spacer(Modifier.height(6.dp))
         Text("Or just say “yes” or “no”", color = TextDim, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
+/** Crisis support: the helpline with tap-to-dial (opens the dialer; never calls by itself). Stays until closed. */
+@Composable
+fun CrisisCardView(helpline: Helpline, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    Column(
+        modifier
+            .widthIn(max = 520.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(CardBg)
+            .border(1.dp, Color(0xFFF2A7C3).copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+            .padding(18.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Text("You're not alone", color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text("${helpline.name} \u00b7 ${helpline.number} \u00b7 ${helpline.hours}", color = TextSecondary, fontSize = 14.sp)
+        Text("Trained counsellors, confidential.", color = TextDim, fontSize = 12.sp)
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = onClose, modifier = Modifier.weight(1f)) { Text("Close", color = TextPrimary) }
+            Button(
+                onClick = { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", helpline.number, null))) },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF2A7C3), contentColor = Bg),
+                modifier = Modifier.weight(1f),
+            ) { Text("Call ${helpline.number}") }
+        }
     }
 }
 

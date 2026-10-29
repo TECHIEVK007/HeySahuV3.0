@@ -9,6 +9,10 @@ object VoiceConfig {
     const val MAX_UTTERANCE_MS = 10_000
     /** After a wake word, give up if no speech starts within this time. */
     const val NO_SPEECH_TIMEOUT_MS = 5_000
+    /** Follow-up mode: after Sahu speaks, listen this long for more without the wake word. */
+    const val FOLLOW_UP_LISTEN_MS = 5_000
+    /** "Let's talk": the conversation ends after this much silence. */
+    const val CONVERSATION_SILENCE_MS = 8_000
     /** How long a recoverable error stays on screen before going back to wake listening. */
     const val ERROR_SHOW_MS = 2_000L
     /** How long a status-pill notice ("Didn't catch that") stays up. */
