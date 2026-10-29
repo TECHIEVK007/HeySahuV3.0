@@ -12,7 +12,7 @@ MODEL_COOLDOWN_MINUTES = "10"
 DEVICE_DAILY_LIMIT = "15"
 GLOBAL_DAILY_LIMIT = "45"
 # Premium voice (/v1/tts). Flash v2.5: ElevenLabs' lowest-latency model, half the credits per character.
-ELEVEN_VOICE_ID = "eh5YJlyB5bmWfcmcEsLN"
+ELEVEN_VOICE_ID = "o6g54cfKQM0ZoH9yUOBp"
 ELEVEN_MODEL = "eleven_flash_v2_5"
 # Spoken characters: per device per UTC day, and for everyone per UTC calendar month (sized for the free plan).
 DEVICE_TTS_DAILY_CHARS = "1000"
