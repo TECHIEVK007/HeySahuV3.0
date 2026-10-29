@@ -8,8 +8,8 @@ const MAX_MESSAGES = 40;
 const MAX_TOKENS = 300;
 const DEVICE_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const ROLES = new Set(['system', 'user', 'assistant']);
-// Upstream statuses that mean "this model is unavailable", so the fallback model is tried.
-const FALLBACK_STATUSES = new Set([404, 503]);
+// Upstream statuses that mean "this model is unavailable or busy right now", so the fallback model is tried.
+const FALLBACK_STATUSES = new Set([404, 429, 503]);
 
 export default {
   async fetch(request, env) {
@@ -33,7 +33,8 @@ export default {
 
     const start = Date.now();
     const device = await deviceHash(installId);
-    const log = (model, status) => console.log(JSON.stringify({ device, model, status, ms: Date.now() - start }));
+    // `error` is OpenRouter's own error text (never the user's messages), only on failed upstream calls.
+    const log = (model, status, error) => console.log(JSON.stringify({ device, model, status, ms: Date.now() - start, error }));
 
     // Per device first, so a device over its limit doesn't use up the global allowance.
     for (const [name, perDay] of [
@@ -74,14 +75,16 @@ export default {
         if (last) break;
         continue;
       }
-      log(model, upstream.status);
       if (upstream.ok) {
+        log(model, upstream.status);
         return new Response(upstream.body, {
           headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Sahu-Model': model },
         });
       }
+      log(model, upstream.status, await upstreamError(upstream));
+      if (!last && FALLBACK_STATUSES.has(upstream.status)) continue;
       if (upstream.status === 429) return dailyLimit(upstream.headers.get('Retry-After'));
-      if (!FALLBACK_STATUSES.has(upstream.status)) break;
+      break;
     }
     return error(502, 'Cloud models are unavailable');
   },
@@ -112,6 +115,17 @@ export const isFreeModel = (id) => typeof id === 'string' && id.endsWith(':free'
 export async function deviceHash(installId) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(installId));
   return [...new Uint8Array(digest).slice(0, 6)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** OpenRouter's error message plus the provider's raw note, if any, capped at 300 chars. */
+export async function upstreamError(res) {
+  const text = await res.text().catch(() => '');
+  try {
+    const e = JSON.parse(text).error || {};
+    return [e.message, e.metadata?.raw].filter(Boolean).join(' | ').slice(0, 300);
+  } catch {
+    return text.slice(0, 300);
+  }
 }
 
 const num = (v, d) => (v == null || v === '' || isNaN(v) ? d : Number(v));

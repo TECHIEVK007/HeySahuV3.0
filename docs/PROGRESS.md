@@ -36,6 +36,9 @@ TESTING.md, this file).
 - Release keystore creation and Play closed testing (12 testers, 14 days) remain pending. No release key was created.
 - Sahu Cloud is deployed at `https://sahu-cloud.saivamsikrishna-2023.workers.dev` (29 Oct 2026). Builds include it when
   `local.properties` has `SAHU_CLOUD_URL` and `APP_TOKEN` (see `server/sahu-cloud-worker/DEPLOY.md`); 0.9.1-test does.
+- Sahu Cloud live test (29 Oct 2026): MODEL got OpenRouter 429 "temporarily rate-limited upstream" (provider
+  congestion); the fallback `nvidia/nemotron-3.5-lightning:free` returned HTTP 200 but no `content` text. Unconfirmed
+  guess: it spent max_tokens on reasoning. Needs one or two more test requests before testers rely on the cloud brain.
 - With Sahu Cloud built in, HYBRID/COMMAND_ONLY phones default to Auto with Sahu Cloud; FULL_LOCAL phones default to
   On device. Onboarding, the privacy policy and the data-safety draft describe this; the provider retention/training
   review and the contact email are still open. The 45/day global limit suits a small test group only.

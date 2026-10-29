@@ -5,16 +5,17 @@ OpenAI-style streaming chat requests at `/v1/chat/completions` and forwards them
 your OpenRouter key, which never leaves the Worker.
 
 - **Models:** `MODEL` first. `FALLBACK_MODEL` is tried only if `MODEL` is unavailable before the first token
-  (HTTP 404, 503, or no connection); never mid-stream, and not for other errors. Both must end in `:free`: if either
+  (HTTP 404, 429, 503, or no connection); never mid-stream, and not for other errors. Both must end in `:free`: if either
   doesn't, every request and `/health` return 500. The model the app asks for is ignored.
 - **Limits:** a Durable Object counts requests per device (`DEVICE_DAILY_LIMIT`, 15) and for everyone together
-  (`GLOBAL_DAILY_LIMIT`, 45). Counts reset at 00:00 UTC. Over a limit, or when OpenRouter itself returns 429, the
+  (`GLOBAL_DAILY_LIMIT`, 45). Counts reset at 00:00 UTC. Over a limit, or when OpenRouter returns 429 for both models, the
   Worker returns 429 `{"error":"daily_limit"}`. The app then falls back to Gemma on phones that can run it.
 - **Request caps:** body at most 32 KB, at most 40 messages, `max_tokens` capped at 300. Only `messages` and
   `max_tokens` are read from the app; `model`, `tools`, `provider`, `route` and everything else are dropped, and
   OpenRouter gets `provider.allow_fallbacks = false`.
 - **Logs:** one JSON line per upstream attempt or limit hit: `device` (first 12 hex chars of SHA-256 of the install
-  ID), `model`, `status`, `ms`. Never message content.
+  ID), `model`, `status`, `ms`, and on a failed upstream call `error` (OpenRouter's error text, up to 300 characters). Never
+  message content.
 - **Identity:** the app sends the app token (`X-Sahu-Token`) and a random install ID (`X-Sahu-Device`, up to 64 of
   `A-Z a-z 0-9 . _ -`). Without an `APP_TOKEN` secret the Worker refuses every request. The token ships inside the
   APK, so it only keeps out casual misuse. The limits are what actually protect your key.

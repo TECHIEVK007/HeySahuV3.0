@@ -89,7 +89,7 @@ test('streams from MODEL with the server key; client model, tools, provider and 
   assert.deepEqual(body.provider, { allow_fallbacks: false });
 });
 
-for (const failure of [404, 503, 'throw']) {
+for (const failure of [404, 429, 503, 'throw']) {
   test(`falls back to FALLBACK_MODEL when MODEL is unavailable (${failure})`, async () => {
     upstreamStatus['primary/model:free'] = failure;
     const res = await call();
@@ -105,12 +105,13 @@ test('no fallback for other upstream errors', async () => {
   assert.equal(upstreamCalls.length, 1);
 });
 
-test('upstream 429 → 429 daily_limit, without trying the fallback', async () => {
+test('upstream 429 on both models → 429 daily_limit, each model tried once', async () => {
   upstreamStatus['primary/model:free'] = 429;
+  upstreamStatus['fallback/model:free'] = 429;
   const res = await call();
   assert.equal(res.status, 429);
   assert.deepEqual(await res.json(), { error: 'daily_limit' });
-  assert.equal(upstreamCalls.length, 1);
+  assert.deepEqual(upstreamCalls.map((c) => c.body.model), ['primary/model:free', 'fallback/model:free']);
 });
 
 test('502 when both models are unavailable', async () => {
@@ -166,11 +167,12 @@ test('logs only device hash, model, status and latency', async () => {
   assert.equal(logs.length, 2);
   for (const line of logs) {
     const entry = JSON.parse(line);
-    assert.deepEqual(Object.keys(entry), ['device', 'model', 'status', 'ms']);
+    assert.deepEqual(Object.keys(entry), ['device', 'model', 'status', 'ms', ...('error' in entry ? ['error'] : [])]);
     assert.equal(entry.device, await deviceHash(ID));
     assert.ok(!line.includes(SECRET_TEXT) && !line.includes(ID));
   }
   assert.deepEqual(logs.map((l) => JSON.parse(l).status), [503, 200]);
+  assert.equal(JSON.parse(logs[0]).error, 'err'); // upstream's text, not the user's
 });
 
 test('take(): daily window resets at 00:00 UTC', async () => {

@@ -26,7 +26,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 1
-        versionName = "1.0.0"
+        versionName = "0.9.1-test"
         // One universal APK, no ABI splits.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         // The app talks to <url>/v1/chat/completions; add /v1 when local.properties has the bare Worker URL.
