@@ -73,8 +73,22 @@ class BrainRouterTest {
         var fellBack = false
         val failing = flow<BrainOut> { throw IOException("timeout") }
         val out = BrainRouter.withFallback(failing, { local }) { fellBack = true }.toList()
-        assertEquals(listOf(BrainOut.Text("local")), out)
+        assertEquals(listOf(BrainOut.Text(BrainRouter.CLOUD_FALLBACK_SPEECH + " "), BrainOut.Text("local")), out)
         assertTrue(fellBack)
+    }
+
+    @Test fun emptyCloudReplyIsAFailureNeverSilence() = runBlocking {
+        var fellBack = false
+        val out = BrainRouter.withFallback(flowOf(), { local }) { fellBack = true }.toList()
+        assertEquals(listOf(BrainOut.Text(BrainRouter.CLOUD_FALLBACK_SPEECH + " "), BrainOut.Text("local")), out)
+        assertTrue(fellBack)
+        // No Gemma: an error the pipeline shows, not an empty spoken reply.
+        try {
+            BrainRouter.withFallback(flowOf(), null) { fail() }.toList()
+            fail("expected an error")
+        } catch (e: BrainException) {
+            assertEquals("My cloud brain didn't answer", e.userMessage)
+        }
     }
 
     @Test fun cloudFailureMidReplyIsNotRetried() = runBlocking {

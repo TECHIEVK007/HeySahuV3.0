@@ -24,6 +24,7 @@ function fakeNamespace() {
 let env;
 let upstreamCalls;
 let upstreamStatus; // per model: a status, or 'throw' for a network failure
+let upstreamBody; // per model: the SSE body of a 200
 let logs;
 const realFetch = globalThis.fetch;
 const realLog = console.log;
@@ -40,6 +41,7 @@ beforeEach(() => {
   };
   upstreamCalls = [];
   upstreamStatus = {};
+  upstreamBody = {};
   logs = [];
   console.log = (...args) => logs.push(args.join(' '));
   globalThis.fetch = async (url, init) => {
@@ -47,7 +49,7 @@ beforeEach(() => {
     upstreamCalls.push({ url, headers: init.headers, body });
     const status = upstreamStatus[body.model] ?? 200;
     if (status === 'throw') throw new TypeError('network down');
-    return new Response(status === 200 ? 'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n' : 'err', { status });
+    return new Response(status === 200 ? (upstreamBody[body.model] ?? 'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n') : 'err', { status });
   };
 });
 afterEach(() => {
@@ -98,6 +100,39 @@ for (const failure of [404, 429, 503, 'throw']) {
     assert.deepEqual(upstreamCalls.map((c) => c.body.model), ['primary/model:free', 'fallback/model:free']);
   });
 }
+
+// What a reasoning model sends when max_tokens runs out while it is still thinking.
+const REASONING_ONLY =
+  ': OPENROUTER PROCESSING\n\n' +
+  'data: {"choices":[{"delta":{"role":"assistant","content":"","reasoning":"The user wants"}}]}\n\n' +
+  'data: {"choices":[{"delta":{"content":"","reasoning":" a greeting"},"finish_reason":"length"}]}\n\n' +
+  'data: [DONE]\n\n';
+
+test('an empty reply from MODEL falls back; the fallback text is streamed intact', async () => {
+  upstreamBody['primary/model:free'] = REASONING_ONLY;
+  upstreamBody['fallback/model:free'] = ': keep-alive\n\ndata: {"choices":[{"delta":{"content":"Hi "}}]}\n\ndata: {"choices":[{"delta":{"content":"Vamsi!"}}]}\n\ndata: [DONE]\n\n';
+  const res = await call();
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('X-Sahu-Model'), 'fallback/model:free');
+  assert.equal(await res.text(), upstreamBody['fallback/model:free']);
+  assert.equal(JSON.parse(logs[0]).error, 'empty_reply');
+});
+
+test('empty replies from both models → 502 empty_reply', async () => {
+  upstreamBody['primary/model:free'] = REASONING_ONLY;
+  upstreamBody['fallback/model:free'] = ''; // stream closed without anything
+  const res = await call();
+  assert.equal(res.status, 502);
+  assert.deepEqual(await res.json(), { error: 'empty_reply' });
+  assert.equal(upstreamCalls.length, 2);
+});
+
+test('an error event in the stream before any text falls back', async () => {
+  upstreamBody['primary/model:free'] = 'data: {"error":{"message":"Provider returned error","code":429}}\n\n';
+  const res = await call();
+  assert.equal(res.headers.get('X-Sahu-Model'), 'fallback/model:free');
+  assert.equal(JSON.parse(logs[0]).error, 'Provider returned error');
+});
 
 test('no fallback for other upstream errors', async () => {
   upstreamStatus['primary/model:free'] = 500;

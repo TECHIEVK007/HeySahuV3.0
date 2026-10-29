@@ -68,6 +68,8 @@ export default {
             max_tokens: body.maxTokens,
             messages: body.messages,
             provider: { allow_fallbacks: false },
+            // The fallback is a reasoning model: thinking would use up max_tokens before any spoken text.
+            ...(model === env.FALLBACK_MODEL ? { reasoning: { enabled: false } } : {}),
           }),
         });
       } catch {
@@ -76,10 +78,17 @@ export default {
         continue;
       }
       if (upstream.ok) {
-        log(model, upstream.status);
-        return new Response(upstream.body, {
-          headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Sahu-Model': model },
-        });
+        // Nothing reaches the app until the first text token, so an empty or failed stream can still fall back.
+        const first = await firstContent(upstream.body);
+        log(model, upstream.status, first.error);
+        if (first.stream) {
+          return new Response(first.stream, {
+            headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Sahu-Model': model },
+          });
+        }
+        if (!last) continue;
+        if (first.error === EMPTY_REPLY) return Response.json({ error: EMPTY_REPLY }, { status: 502 });
+        break;
       }
       log(model, upstream.status, await upstreamError(upstream));
       if (!last && FALLBACK_STATUSES.has(upstream.status)) continue;
@@ -115,6 +124,63 @@ export const isFreeModel = (id) => typeof id === 'string' && id.endsWith(':free'
 export async function deviceHash(installId) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(installId));
   return [...new Uint8Array(digest).slice(0, 6)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const EMPTY_REPLY = 'empty_reply';
+
+/**
+ * Reads the SSE stream until the first text delta. Returns { stream } that replays everything read so far and then
+ * the rest, or { error } if the stream ended or reported an error first (EMPTY_REPLY when it simply had no text).
+ */
+export async function firstContent(body) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const seen = [];
+  let buf = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return { error: EMPTY_REPLY };
+    seen.push(value);
+    buf += decoder.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line.startsWith('data:')) continue; // comments / keep-alives
+      const data = line.slice(5).trim();
+      if (data === '[DONE]') {
+        reader.cancel().catch(() => {});
+        return { error: EMPTY_REPLY };
+      }
+      let json;
+      try {
+        json = JSON.parse(data);
+      } catch {
+        continue;
+      }
+      if (json.error) {
+        reader.cancel().catch(() => {});
+        return { error: String(json.error.message || 'stream error').slice(0, 300) };
+      }
+      if (json.choices?.[0]?.delta?.content) {
+        return {
+          stream: new ReadableStream({
+            start(controller) {
+              for (const chunk of seen) controller.enqueue(chunk);
+            },
+            async pull(controller) {
+              const next = await reader.read();
+              if (next.done) controller.close();
+              else controller.enqueue(next.value);
+            },
+            cancel(reason) {
+              return reader.cancel(reason);
+            },
+          }),
+        };
+      }
+    }
+  }
 }
 
 /** OpenRouter's error message plus the provider's raw note, if any, capped at 300 chars. */

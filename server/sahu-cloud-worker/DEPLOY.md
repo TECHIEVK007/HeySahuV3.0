@@ -6,7 +6,12 @@ your OpenRouter key, which never leaves the Worker.
 
 - **Models:** `MODEL` first. `FALLBACK_MODEL` is tried only if `MODEL` is unavailable before the first token
   (HTTP 404, 429, 503, or no connection); never mid-stream, and not for other errors. Both must end in `:free`: if either
-  doesn't, every request and `/health` return 500. The model the app asks for is ignored.
+  doesn't, every request and `/health` return 500. The model the app asks for is ignored. Nothing is passed to the
+  app until the first text token: a stream that ends with no text (or reports an error first) counts as a failure,
+  so it falls back, or returns 502 `{"error":"empty_reply"}` from the last model. The app then says "My cloud brain
+  didn't answer, I'll use my on-device brain." and uses Gemma where it can.
+- **Reasoning:** `FALLBACK_MODEL` gets `reasoning: {"enabled": false}`. Nemotron otherwise spends all 300 tokens
+  thinking and sends no text (seen live on 29 Oct 2026). If you change the fallback, check it still answers.
 - **Limits:** a Durable Object counts requests per device (`DEVICE_DAILY_LIMIT`, 15) and for everyone together
   (`GLOBAL_DAILY_LIMIT`, 45). Counts reset at 00:00 UTC. Over a limit, or when OpenRouter returns 429 for both models, the
   Worker returns 429 `{"error":"daily_limit"}`. The app then falls back to Gemma on phones that can run it.

@@ -127,6 +127,7 @@ class BrainRouter(
     companion object {
         private const val TAG = "SahuBrain"
 
+        const val CLOUD_FALLBACK_SPEECH = "My cloud brain didn't answer, I'll use my on-device brain."
         const val OFFLINE_SPEECH = "I'm offline right now, so I can only do things on your phone, like setting an alarm or a timer, or calling someone."
         const val NOT_SET_UP_SPEECH = "Chat is not configured. Download Gemma in Storage for offline chat, or add a provider in Settings > Brain. Phone actions still work."
         const val NO_LOCAL_SPEECH = "This phone can't run my on-device brain. Switch Brain mode to Auto in Settings to use the cloud. I can still set alarms and timers."
@@ -142,11 +143,14 @@ class BrainRouter(
                     started = true
                     emit(it)
                 }
+                // A reply that ends without any text is a failure too: never speak silence.
+                if (!started) throw BrainException("My cloud brain didn't answer")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (started || fallback == null) throw (e as? BrainException) ?: BrainException("Cloud brain failed", cause = e)
                 onFallback(e)
+                emit(BrainOut.Text("$CLOUD_FALLBACK_SPEECH "))
                 emitAll(fallback())
             }
         }
