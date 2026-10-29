@@ -20,3 +20,7 @@ local.properties
 keystore.properties
 *.p12
 *.pem
+
+# Model files pushed to the phone (Gemma, Kokoro, Piper) — never commit
+models/
+*.litertlm
