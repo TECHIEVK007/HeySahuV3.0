@@ -2,7 +2,7 @@ package ai.sahu.heysahu.wake
 
 import ai.sahu.heysahu.voice.VoiceConfig
 import android.content.res.AssetManager
-import android.util.Log
+import ai.sahu.heysahu.core.SahuLog as Log
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.KeywordSpotter
 import com.k2fsa.sherpa.onnx.KeywordSpotterConfig

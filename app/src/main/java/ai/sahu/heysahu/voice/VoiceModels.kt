@@ -2,7 +2,7 @@ package ai.sahu.heysahu.voice
 
 import android.content.Context
 import android.os.SystemClock
-import android.util.Log
+import ai.sahu.heysahu.core.SahuLog as Log
 
 /** Speech models (and the voice output) that live for the whole process, so the first tap doesn't wait for (or lose words to) model loading. */
 object VoiceModels {

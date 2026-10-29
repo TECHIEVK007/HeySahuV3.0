@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HeySahu privacy policy - draft</title>
+<style>body{max-width:760px;margin:48px auto;padding:0 22px;font:17px/1.65 system-ui;color:#16212b}h1,h2{line-height:1.25}aside{padding:16px;border:2px solid #9e6500;background:#fff7e6}a{color:#00667a}</style></head>
+<body><h1>HeySahu privacy policy</h1><p>Draft for version 1.0.0 - prepared 29 October 2026</p>
+<aside><strong>Not yet published.</strong> Before use, the developer must confirm the provider practices described below and replace
+<strong>[CONTACT EMAIL - REQUIRED]</strong>. Intended address: https://sahuai.in/heysahu/privacy.</aside>
+<h2>What HeySahu does</h2><p>HeySahu is an Android voice companion. It listens when you start a voice turn or enable wake-word listening,
+recognizes speech, speaks replies, stores memories with consent, and helps with supported phone actions. Chat requires a usable local model
+or a cloud provider you configure. Brain and natural-voice model downloads are disabled until hosting URLs and verification hashes are supplied.</p>
+<h2>Microphone and audio</h2><p>Wake-word detection, speech recognition and voice-activity detection run on your device using bundled sherpa-onnx models.
+HeySahu processes live microphone samples in memory and does not implement audio recording files or send microphone audio to its cloud-brain endpoints.
+Listening uses an Android microphone foreground service. A notification provides a Stop action; you can disable wake listening in Settings.
+Notification permission is optional. Android may still show foreground-service information when notifications are denied.</p>
+<p>Replies use an installed Kokoro/Piper voice when available, otherwise Android TextToSpeech. The selected system TTS engine receives the reply text;
+its network use and privacy practices depend on that engine and your device settings. HeySahu does not guarantee that every system voice works offline.</p>
+<h2>Cloud requests and their limits</h2><p>When routing selects OpenRouter or your configured Sahu Cloud endpoint, HeySahu sends the text of your request,
+recent in-memory conversation history, and the assistant system prompt. If you enable cloud memory sharing, relevant saved facts are added to that prompt.
+An authorization credential is sent to the selected endpoint. The endpoint also receives network metadata such as your IP address.
+OpenRouter can forward the request to the selected model provider. Your own Sahu Cloud server may forward requests depending on how you operate it.</p>
+<p>Memory sharing is off by default. Turning it off omits the separately retrieved saved facts; it does not redact personal details already present in
+your current message, prior messages or assistant replies. These may include names, health concerns or previously discussed memories.
+Selecting On device avoids cloud-brain requests but requires an installed, usable model. When unavailable, the app offers setup guidance.
+Changing a setting or deleting local data cannot retract requests already received by an external provider.</p>
+<p>Provider retention, training use, subprocessors, data location and deletion are governed by the provider or server operator.
+Those practices still require review before release. No claim is made that cloud requests are anonymous, end-to-end encrypted, or immediately deleted.
+Remote cloud URLs must use HTTPS; localhost/emulator loopback URLs are accepted for local development. Android transport policy can also restrict HTTP.</p>
+<h2>Local memories, chats and credentials</h2><p>Memories you explicitly request or agree to save and conversation records are stored in an app-private Room database.
+An onboarding name is optional and is saved as a memory only if you select Remember my name and finish or skip the remaining setup.
+Preferences are stored locally. Cloud keys are encrypted using Android Keystore-backed AES-GCM storage. The database itself is not encrypted by the app;
+Android's app isolation and device security protect local access. Android application backup is disabled.</p>
+<p>You can view, edit or delete memories, export memories and chats as JSON through Android's document picker, or choose Settings > Delete all data.
+Editing or forgetting invalidates active model conversation context. Deleting a memory does not erase old persisted chat records or copies already sent externally.
+Delete all data stops active assistant work and model downloads, clears local memories/chats/settings/saved cloud credentials and cached app files,
+and returns to onboarding. Installed model files are retained and can be deleted separately in Storage.
+JSON exports, logs or messages you previously shared outside the app remain with their chosen destinations.</p>
+<h2>Phone permissions and other apps</h2><p>Microphone access enables listening. Notification access shows listening/download status.
+Contacts access is requested when resolving people for supported call/message actions; calendar access is requested for day planning.
+These reads happen locally. Information you say about contacts or events can still appear in cloud conversation text.
+Calls open the dialer and messages open a prefilled messaging app; you press Call or Send there. Maps, alarms, timers, calendar events and Android settings
+can open their respective apps, which have their own policies. HeySahu does not request direct call, SMS-reading, camera, precise-location or advertising-ID permissions.</p>
+<h2>Diagnostics, advertising and sales</h2><p>The debug build includes an optional Share test log action. Shared logs include app/device details and may include transcribed text,
+model output, tool arguments, memory suggestions and exception messages. Review before sharing; the selected receiving app controls its copy.
+The release build excludes that action and its FileProvider, and suppresses application logging. Third-party native runtime diagnostics still need device validation.</p>
+<p>The inspected application contains no advertising or analytics SDK and implements no advertising data sale or data-broker transfer.
+Configured external providers have their own practices, which this statement does not certify.</p>
+<h2>Contact and changes</h2><p>Privacy questions: <strong>[CONTACT EMAIL - REQUIRED]</strong>. The developer must supply a monitored address before publication.
+Any release that changes model hosting, diagnostics, providers or data flows must update this policy and the Play Data safety answers.</p>
+</body></html>

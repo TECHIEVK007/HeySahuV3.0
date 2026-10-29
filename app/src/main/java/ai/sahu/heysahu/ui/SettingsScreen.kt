@@ -155,7 +155,7 @@ fun SettingsScreen(onClose: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Share memories with cloud", color = TextPrimary, fontSize = 15.sp)
-                        Text("When off, remembered facts are never sent to a cloud brain.", color = TextDim, fontSize = 12.sp)
+                        Text("Off: saved facts are omitted from the prompt. Your messages and recent chat history can still contain personal details.", color = TextDim, fontSize = 12.sp)
                     }
                     Switch(
                         checked = prefs.shareMemories,

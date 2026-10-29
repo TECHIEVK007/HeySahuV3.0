@@ -1,7 +1,7 @@
 package ai.sahu.heysahu.brain
 
 import android.os.SystemClock
-import android.util.Log
+import ai.sahu.heysahu.core.SahuLog as Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive

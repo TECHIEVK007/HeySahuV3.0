@@ -3,7 +3,7 @@ package ai.sahu.heysahu.brain
 import ai.sahu.heysahu.core.BrainTier
 import ai.sahu.heysahu.core.DeviceProfile
 import android.content.Context
-import android.util.Log
+import ai.sahu.heysahu.core.SahuLog as Log
 import kotlinx.coroutines.flow.Flow
 
 data class Turn(val user: String, val assistant: String)

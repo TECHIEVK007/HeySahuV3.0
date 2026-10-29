@@ -1,0 +1,79 @@
+package ai.sahu.heysahu.ui
+
+import ai.sahu.heysahu.core.SahuState
+import ai.sahu.heysahu.memory.FactSource
+import ai.sahu.heysahu.memory.MemoryStore
+import ai.sahu.heysahu.tools.ConfirmCard
+import android.content.Context
+import android.graphics.Canvas
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import android.graphics.Bitmap
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/** Actual production composables, native Robolectric renderer; synthetic state, no microphone/network/JNI.
+ * These are UI-render screenshots, not a packaged APK install or launch test.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h892dp-420dpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class PlayScreenshotsTest {
+    @get:Rule val compose = createComposeRule()
+
+    private fun capture(name: String, state: SahuState = SahuState.Idle, tab: Tab = Tab.Home, card: ConfirmCard? = null) {
+        compose.mainClock.autoAdvance = true
+        compose.setContent {
+            SahuTheme {
+                CoreContent(
+                    state = state, caption = if (state == SahuState.Listening) "Set a timer for ten minutes" else "Say Hey Sahu",
+                    amplitude = if (state == SahuState.Listening) 0.45f else 0f,
+                    profile = null, wakeRunning = state == SahuState.Listening, lastWake = null,
+                    notice = null, wordPulse = 0L, speakLevel = null, ttsName = "Android TTS",
+                    tab = tab, onTab = {}, onTalk = {}, confirmCard = card,
+                    onToggleWake = {}, onDebugCycle = {},
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        if (tab == Tab.You) {
+            compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("You like morning walks.")).fetchSemanticsNodes().isNotEmpty() }
+        }
+        val file = File(System.getProperty("heysahu.screenshotDir"), "$name.png")
+        file.parentFile?.mkdirs()
+        // PixelCopy waits for a hardware frame unavailable in this headless Windows renderer.
+        // Draw the actual resumed activity's view tree using Robolectric's native Canvas instead.
+        compose.runOnUiThread {
+            val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).single()
+            val view = activity.window.decorView
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
+            view.draw(Canvas(bitmap))
+            check(bitmap.width >= 320 && bitmap.height >= 640)
+            file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        }
+    }
+
+    @Test fun homeIdle() = capture("01-home-idle")
+    @Test fun listening() = capture("02-listening", SahuState.Listening)
+    @Test fun confirmationCard() = capture("03-confirmation", card = ConfirmCard(
+        "Message Demo Contact?", "I will arrive in ten minutes.", ConfirmCard.Kind.MESSAGE))
+    @Test fun memory() {
+        runBlocking {
+            val store = MemoryStore.get(ApplicationProvider.getApplicationContext<Context>())
+            store.forgetEverything()
+            store.remember("you like morning walks", FactSource.USER_ASKED)
+            store.remember("you prefer tea without sugar", FactSource.USER_ASKED)
+        }
+        capture("04-memory", tab = Tab.You)
+    }
+}

@@ -2,7 +2,7 @@ package ai.sahu.heysahu.brain
 
 import android.content.Context
 import android.os.SystemClock
-import android.util.Log
+import ai.sahu.heysahu.core.SahuLog as Log
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
@@ -213,7 +213,11 @@ class LocalGemmaBrain(private val context: Context) : Brain {
         return conv
     }
 
-    private fun missingModelHelp(file: File) = BrainHelp(
+    private fun missingModelHelp(file: File) = if (!ai.sahu.heysahu.BuildConfig.DEBUG) BrainHelp(
+        title = "Offline brain unavailable",
+        body = "Open Settings > Storage to check the offline model. Downloads are disabled until hosting is configured. You can configure a cloud brain in Settings > Brain and use Auto mode.",
+        command = null,
+    ) else BrainHelp(
         title = "Brain model missing",
         body = "Sahu needs the Gemma 4 E2B model on this phone.\n\n" +
             "1. Download $MODEL_FILE (about 2.6 GB) from\n$MODEL_PAGE\n\n" +

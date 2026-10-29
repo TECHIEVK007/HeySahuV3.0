@@ -1,6 +1,6 @@
 # HeySahu — progress
 
-**Status:** Step 11 implementation complete on 29 Oct 2026; stopped for review before Step 12. Team test version 0.9.0-test is preserved. Device acceptance testing remains pending.
+**Status:** Step 12 preparation finished on 29 Oct 2026; signing, screenshots and device acceptance remain blocked. Not ready to publish.
 
 ## Steps
 
@@ -17,8 +17,8 @@
 | 8 | Done | `0ff6ffe` | Device actions with LOW / MEDIUM / HIGH risk levels, confirm card, rule parser + function calling |
 | 9 | Done | `00423f6` | Cloud brain tiers (OpenRouter free models, Sahu Cloud), encrypted keys, on-device fallback |
 | 10 | Done | `15511ab` | Companion personality, emotion-aware robot, follow-up listening, "Plan my day", crisis support |
-| 11 | Pending | — | Onboarding, settings and polish |
-| 12 | Pending | — | — |
+| 11 | Complete; device review pending | `704b5e1`, `6a6bb49`, `d3df646` | Onboarding, settings, model manager, accessibility and context/routing fixes |
+| 12 | Prepared; release blocked | Separate completion commit on `release/step-12` | R8/signing guards, release privacy, Play drafts and graphics; see below |
 
 Other commits: `37a62d5` (git-ignore local model files), plus the 0.9.0-test build commit (version, "Share test log",
 TESTING.md, this file).
@@ -92,3 +92,37 @@ voice playback, delete/reset during active work, and download resume/cancel/stor
 
 
 ## Step 12 prompt
+
+## Step 12 release preparation
+
+Continued from d3df646 on a new local release/step-12 branch, preserving history and main. The starting worktree was
+clean; no applicable AGENTS.md was found. No push/main merge, Play upload, policy publication or signing-key creation.
+
+- Release R8/resource shrinking enabled with targeted rules based on actual sherpa/LiteRT JNI, Room and serialization.
+  Native libraries/assets remain included; ONNX/model files use noCompress.
+- Release ai.sahu.heysahu, versionName 1.0.0, code 1; debug .dev suffix preserved. Reachable Git history only has code 1;
+  confirm Play Console upload history before release.
+- Release app logs suppressed; actual debug menu/command UI and diagnostic FileProvider/XML are debug-only.
+  Compiled release checks confirm inspected debug/adb/log markers absent. Native diagnostics need phone review.
+- docs/play contains privacy HTML, Data safety draft, permission reasons/exact UI explanations, store listing
+  (71-character short description), checklist, dependency review, validation and secret review. Privacy wording explains
+  text/history transmission, opt-in saved facts and the limits of that toggle. Contact remains a placeholder.
+- Verified/reused 512x512 icon and generated 1024x500 feature graphic in docs/play/graphics. Four actual UI screenshots
+  are BLOCKED: headless capture timed out, produced partial renders or stalled. Rejected images are not final assets.
+  No installed emulator or attached device was available. Attempt fixture is outside the production suite.
+- Final command: `.\gradlew.bat assembleDebug testDebugUnitTest minifyReleaseWithR8 mergeReleaseAssets mergeReleaseNativeLibs --console=plain`.
+  JDK/cache paths are recorded above. BUILD SUCCESSFUL in 1m 9s; 93 tests / 19 suites, zero failures/errors/skips.
+- checkReleaseSigning failed as expected: keystore.properties absent. bundleRelease/assembleRelease were not run.
+  No release APK/AAB, packaged install/launch check or bundletool download estimate exists.
+- Debug APK: app/build/outputs/apk/debug/app-debug.apk, 173,040,017 bytes (~165.0 MiB). Release minified DEX intermediate:
+  3,895,104 bytes. All 15 staged assets match source hashes; required JNI libraries are present. Staged ELF LOAD
+  alignment is 16KB, which is not final APK ZIP/device validation.
+- Secret review covered current/pending files, all reachable Git blobs, debug APK and release DEX/resources/staged
+  assets/native content. No real credential or credential-shaped candidate found. Bare matches are legitimate auth
+  syntax, voice IDs, scanner patterns and binary/code fragments. Final signed packages must be rescanned.
+
+Developer inputs still needed: authorized signing configuration; hosted model URLs/hashes or cloud-setup-only launch
+decision; monitored contact and provider/privacy review; policy hosting; working screenshot/device environment;
+Play account/version-code/testing confirmations. Required phone and signed-artifact checks remain open.
+See [release validation](play/release-validation.md) for exact commands/results and [checklist](play/release-checklist.md).
+Step 12 preparation does not establish release readiness.

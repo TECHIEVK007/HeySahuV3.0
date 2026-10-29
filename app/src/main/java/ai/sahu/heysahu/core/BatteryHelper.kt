@@ -6,7 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
-import android.util.Log
+import ai.sahu.heysahu.core.SahuLog as Log
 
 /** Many phones stop background apps aggressively; this opens the right screen per manufacturer, with plain steps. */
 object BatteryHelper {

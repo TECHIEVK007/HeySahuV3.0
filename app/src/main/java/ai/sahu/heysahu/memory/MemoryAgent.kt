@@ -3,7 +3,7 @@ package ai.sahu.heysahu.memory
 import ai.sahu.heysahu.brain.Brain
 import ai.sahu.heysahu.brain.Persona
 import android.content.Context
-import android.util.Log
+import ai.sahu.heysahu.core.SahuLog as Log
 
 /**
  * Memory voice commands (handled before the LLM) and consent-based suggestions.
