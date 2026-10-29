@@ -248,8 +248,8 @@ fun CoreContent(
             TopBar(profile, lastWake, ttsName, onDebugCycle)
             when (tab) {
                 Tab.Home -> HomeContent(state, caption, amplitude, wakeRunning, notice, wordPulse, speakLevel, onTalk, onToggleWake)
-                Tab.Chats -> PlaceholderScreen("Chats")
-                Tab.You -> PlaceholderScreen("You")
+                Tab.Chats -> ChatsScreen()
+                Tab.You -> MemoryScreen()
             }
         }
         BottomNav(tab, onTab)
@@ -347,17 +347,6 @@ private fun Tab.icon(selected: Boolean): Painter = when (this) {
     Tab.Home -> rememberVectorPainter(if (selected) Icons.Filled.Home else Icons.Outlined.Home)
     Tab.Chats -> painterResource(R.drawable.ic_chat)
     Tab.You -> rememberVectorPainter(Icons.Outlined.Person)
-}
-
-@Composable
-private fun PlaceholderScreen(title: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(title, color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            Text("Coming soon", color = TextDim, fontSize = 15.sp)
-        }
-    }
 }
 
 private val previewProfile = DeviceProfile(

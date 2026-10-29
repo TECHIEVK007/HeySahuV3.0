@@ -4,6 +4,11 @@ import ai.sahu.heysahu.core.BrainTier
 import ai.sahu.heysahu.core.DeviceProfile
 import ai.sahu.heysahu.core.SahuBus
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import java.io.File
 
@@ -18,12 +23,30 @@ interface TtsEngine {
     fun enqueue(text: String)
     fun finish()
     fun stop()
+    /** Audio focus lost for a while: hold playback. Engines that can't hold end the session instead. */
+    fun pause()
+    fun resume()
     fun shutdown()
 }
 
-/** Uses the sherpa voice when it's loaded and healthy, the system TTS otherwise. Engine is chosen per turn. */
+/**
+ * Uses the sherpa voice when it's loaded and healthy, the system TTS otherwise. Engine is chosen per turn.
+ * Holds transient audio focus while a reply is in progress so music ducks or pauses.
+ */
 class TtsRouter(context: Context) : TtsEngine {
     private val android = AndroidTts(context)
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+        )
+        .setWillPauseWhenDucked(true) // speech shouldn't be ducked under something else; pause instead
+        .setOnAudioFocusChangeListener(::onFocusChange, Handler(Looper.getMainLooper()))
+        .build()
+    private var onEnd: ((String?) -> Unit)? = null
     private val sherpa: SherpaTts? = run {
         val dir = context.getExternalFilesDir("models")
         val model = pickModel(DeviceProfile.read(context).tier) { File(dir, it.dir).isDirectory }
@@ -39,15 +62,49 @@ class TtsRouter(context: Context) : TtsEngine {
     override val name get() = current.name
 
     override fun begin(onStart: () -> Unit, onWord: () -> Unit, onLevel: (Float) -> Unit, onEnd: (String?) -> Unit) {
-        current.stop()
+        stop()
         current = sherpa?.takeIf { it.usable } ?: android
         SahuBus.ttsName.value = current.name
-        current.begin(onStart, onWord, onLevel, onEnd)
+        this.onEnd = onEnd
+        current.begin(onStart, onWord, onLevel) { err -> end(err) }
+        if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            Log.w(TAG, "audio focus denied (call in progress?)")
+            current.stop()
+            end("Audio is busy")
+        }
     }
 
     override fun enqueue(text: String) = current.enqueue(text)
     override fun finish() = current.finish()
-    override fun stop() = current.stop()
+
+    override fun stop() {
+        current.stop()
+        onEnd = null
+        audio.abandonAudioFocusRequest(focus)
+    }
+
+    override fun pause() = current.pause()
+    override fun resume() = current.resume()
+
+    private fun end(err: String?) {
+        val cb = onEnd ?: return
+        onEnd = null
+        audio.abandonAudioFocusRequest(focus)
+        cb(err)
+    }
+
+    private fun onFocusChange(change: Int) {
+        if (onEnd == null) return
+        Log.i(TAG, "audio focus change $change")
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS -> { // permanent: end the reply so the turn can't hang
+                current.stop()
+                end(null)
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> current.pause()
+            AudioManager.AUDIOFOCUS_GAIN -> current.resume()
+        }
+    }
 
     override fun shutdown() {
         android.shutdown()
@@ -55,6 +112,8 @@ class TtsRouter(context: Context) : TtsEngine {
     }
 
     companion object {
+        private const val TAG = "SahuVoice"
+
         /** COMMAND_ONLY phones prefer the light Piper voice; everyone else Kokoro. Falls back to whichever is installed. */
         fun pickModel(tier: BrainTier, installed: (VoiceConfig.TtsModel) -> Boolean): VoiceConfig.TtsModel? {
             val order = if (tier == BrainTier.COMMAND_ONLY) {

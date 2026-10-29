@@ -26,6 +26,8 @@ class LocalGemmaBrain(private val context: Context) : Brain {
     private var conversation: Conversation? = null
     /** Turns already inside [conversation]'s KV cache. */
     private val inConversation = mutableListOf<Turn>()
+    /** Facts in [conversation]'s system prompt. */
+    private var factsInPrompt = emptyList<String>()
     @Volatile private var dirty = false
 
     private val modelFile: File get() = File(context.getExternalFilesDir("models"), MODEL_FILE)
@@ -34,9 +36,9 @@ class LocalGemmaBrain(private val context: Context) : Brain {
         synchronized(lock) { ensureEngine() }
     }
 
-    override suspend fun reply(history: List<Turn>, userText: String): Flow<String> {
+    override suspend fun reply(history: List<Turn>, userText: String, facts: List<String>): Flow<String> {
         val conv = withContext(Dispatchers.IO) {
-            synchronized(lock) { conversationFor(ensureEngine(), history) }
+            synchronized(lock) { conversationFor(ensureEngine(), history, facts) }
         }
         val start = SystemClock.elapsedRealtime()
         var firstAt = 0L
@@ -64,6 +66,31 @@ class LocalGemmaBrain(private val context: Context) : Brain {
                 }
             }
             .flowOn(Dispatchers.IO)
+    }
+
+    override suspend fun complete(system: String, prompt: String): String? = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            val engine = ensureEngine()
+            val config = ConversationConfig(systemInstruction = Contents.of(system), maxOutputToken = 48)
+            val conv = try {
+                engine.createConversation(config)
+            } catch (t: Throwable) {
+                // The engine may allow only one live conversation: drop the chat one (rebuilt from history next turn).
+                Log.w(TAG, "second conversation refused; closing the chat conversation", t)
+                runCatching { conversation?.close() }
+                conversation = null
+                dirty = true
+                engine.createConversation(config)
+            }
+            val t0 = SystemClock.elapsedRealtime()
+            try {
+                conv.sendMessage(Message.user(prompt)).toString().also {
+                    Log.i(TAG, "one-shot answer in ${SystemClock.elapsedRealtime() - t0} ms: ${it.take(80)}")
+                }
+            } finally {
+                runCatching { conv.close() }
+            }
+        }
     }
 
     override fun cancel() {
@@ -102,10 +129,14 @@ class LocalGemmaBrain(private val context: Context) : Brain {
         return e
     }
 
-    /** Reuse the live conversation if it already holds [history]; otherwise rebuild it from the last [MAX_TURNS]. */
-    private fun conversationFor(engine: Engine, history: List<Turn>): Conversation {
+    /**
+     * Reuse the live conversation if it already holds [history] and every fact in [facts]; otherwise rebuild it
+     * from the last [MAX_TURNS] with [facts] in the system prompt. Most turns match no new facts, so the KV cache
+     * usually survives.
+     */
+    private fun conversationFor(engine: Engine, history: List<Turn>, facts: List<String>): Conversation {
         val live = conversation
-        val inSync = !dirty && inConversation.lastOrNull() == history.lastOrNull()
+        val inSync = !dirty && inConversation.lastOrNull() == history.lastOrNull() && factsInPrompt.containsAll(facts)
         if (live != null && inSync && inConversation.size < REBUILD_AT) return live
 
         runCatching { live?.close() }
@@ -113,12 +144,13 @@ class LocalGemmaBrain(private val context: Context) : Brain {
         inConversation += history.takeLast(MAX_TURNS)
         val conv = engine.createConversation(
             ConversationConfig(
-                systemInstruction = Contents.of(Persona.SYSTEM_PROMPT),
+                systemInstruction = Contents.of(Persona.system(facts)),
                 initialMessages = inConversation.flatMap { listOf(Message.user(it.user), Message.model(it.assistant)) },
                 maxOutputToken = MAX_OUTPUT_TOKENS,
             )
         )
-        Log.i(TAG, "new conversation with ${inConversation.size} past turns")
+        Log.i(TAG, "new conversation with ${inConversation.size} past turns, ${facts.size} facts")
+        factsInPrompt = facts
         conversation = conv
         dirty = false
         return conv

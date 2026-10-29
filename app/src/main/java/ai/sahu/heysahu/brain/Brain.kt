@@ -9,8 +9,14 @@ import kotlinx.coroutines.flow.Flow
 data class Turn(val user: String, val assistant: String)
 
 interface Brain {
-    /** Streams reply text chunks. [history] = earlier completed turns, oldest first. Throws [BrainException] if it can't answer. */
-    suspend fun reply(history: List<Turn>, userText: String): Flow<String>
+    /**
+     * Streams reply text chunks. [history] = earlier completed turns, oldest first; [facts] = remembered facts to put
+     * in the system prompt. Throws [BrainException] if it can't answer.
+     */
+    suspend fun reply(history: List<Turn>, userText: String, facts: List<String> = emptyList()): Flow<String>
+
+    /** One-shot answer to [prompt] under [system], outside the chat (no history kept). Null if unsupported. */
+    suspend fun complete(system: String, prompt: String): String? = null
 
     /** Stop the current generation, if any. */
     fun cancel()
@@ -56,7 +62,7 @@ object Brains {
 
 /** HYBRID / COMMAND_ONLY until the cloud brain lands (Step 9). */
 private object CloudComingSoonBrain : Brain {
-    override suspend fun reply(history: List<Turn>, userText: String): Flow<String> =
+    override suspend fun reply(history: List<Turn>, userText: String, facts: List<String>): Flow<String> =
         throw BrainException("Cloud brain coming soon")
 
     override fun cancel() = Unit

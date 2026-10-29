@@ -86,6 +86,15 @@ class AndroidTts(context: Context) : TtsEngine {
         tts.stop()
     }
 
+    /** System TTS can't hold mid-sentence: end this reply instead (the turn finishes normally). */
+    override fun pause() {
+        val s = session ?: return
+        tts.stop()
+        end(s, null)
+    }
+
+    override fun resume() = Unit
+
     override fun shutdown() {
         stop()
         tts.shutdown()

@@ -6,6 +6,8 @@ import ai.sahu.heysahu.brain.SentenceSplitter
 import ai.sahu.heysahu.brain.Turn
 import ai.sahu.heysahu.core.SahuBus
 import ai.sahu.heysahu.core.SahuState
+import ai.sahu.heysahu.memory.MemoryAgent
+import ai.sahu.heysahu.memory.MemoryStore
 import ai.sahu.heysahu.wake.SherpaWakeEngine
 import ai.sahu.heysahu.wake.WakeDetection
 import android.annotation.SuppressLint
@@ -19,6 +21,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -60,6 +65,8 @@ class VoicePipeline(
     private var worker: Thread? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val speaker = VoiceModels.tts(context) // process-wide; stopped, never shut down, per pipeline
+    private val store = MemoryStore.get(context)
+    private val memory = MemoryAgent.get(context)
 
     /** True between turns (nothing being heard, thought about or said). */
     val isWaiting get() = mode == Mode.WAITING && !talkRequested
@@ -177,7 +184,10 @@ class VoicePipeline(
                             AsrStep.NoSpeech -> {
                                 if (!setModeIf(t, Mode.BUSY)) continue
                                 Log.i(TAG, "no speech within ${VoiceConfig.NO_SPEECH_TIMEOUT_MS} ms of $trigger")
-                                onMain(t) { endTurn(notice = "Didn’t catch that") }
+                                onMain(t) {
+                                    memory.clearPending() // an unanswered question means no
+                                    endTurn(notice = "Didn’t catch that")
+                                }
                             }
                         }
                     }
@@ -211,41 +221,32 @@ class VoicePipeline(
 
         turnJob = scope.launch {
             val brain = Brains.get(context)
-            val spoken = StringBuilder()
-            val reply = StringBuilder()
-            val ttsEnd = CompletableDeferred<String?>()
-            speaker.begin(
-                onStart = { SahuBus.set(SahuState.Speaking(spoken.toString().trim())) },
-                onWord = { SahuBus.wordPulse.value++ },
-                onLevel = { SahuBus.speakLevel.value = it }, // any thread; StateFlow is thread-safe
-                onEnd = { ttsEnd.complete(it) },
-            )
-            val say = { sentence: String ->
-                spoken.append(sentence).append(' ')
-                speaker.enqueue(sentence)
-                if (SahuBus.state.value is SahuState.Speaking) SahuBus.caption.value = spoken.toString().trim()
-            }
             try {
-                val splitter = SentenceSplitter()
-                brain.reply(Brains.history.toList(), text).collect { chunk ->
-                    reply.append(chunk)
-                    splitter.add(chunk).forEach(say)
+                // Memory commands and answers to Sahu's questions never reach the LLM.
+                memory.handle(text)?.let { r ->
+                    val said = speak(flowOf(r.speech))
+                    store.saveTurn(text, said.text)
+                    if (finishSpeaking(said)) endTurn(listenAgain = r.listenForAnswer)
+                    return@launch
                 }
-                splitter.flush()?.let(say)
-                if (spoken.isEmpty()) {
+
+                val facts = store.search(text, 5)
+                store.markUsed(facts)
+                val said = speak(brain.reply(Brains.history.toList(), text, facts.map { it.text }))
+                if (said.text.isEmpty()) {
                     speaker.stop()
                     return@launch endTurn(notice = "No reply")
                 }
-                Brains.history += Turn(text, reply.toString().trim())
+                Brains.history += Turn(text, said.text)
                 while (Brains.history.size > Brains.MAX_HISTORY) Brains.history.removeAt(0)
-                speaker.finish()
-                val err = ttsEnd.await()
-                if (err != null) {
-                    Log.w(TAG, "tts: $err")
-                    SahuBus.set(SahuState.Error(err)) // the pill shows err
-                    delay(VoiceConfig.ERROR_SHOW_MS)
-                }
-                endTurn()
+                // Ask the LLM about a memorable fact while the reply is still playing.
+                val question = async { memory.suggest(brain, text) }
+                val ok = finishSpeaking(said)
+                val q = question.await()
+                store.saveTurn(text, listOfNotNull(said.text, q).joinToString(" "))
+                if (!ok) return@launch
+                if (q == null) return@launch endTurn()
+                if (finishSpeaking(speak(flowOf(q)))) endTurn(listenAgain = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: BrainException) {
@@ -254,13 +255,47 @@ class VoicePipeline(
                 e.help?.let { SahuBus.brainHelp.value = it }
                 endTurn(notice = e.userMessage)
             } catch (e: Exception) {
-                Log.e(TAG, "brain failed", e)
+                Log.e(TAG, "turn failed", e)
                 speaker.stop()
                 SahuBus.set(SahuState.Error("Brain failed"))
                 delay(VoiceConfig.ERROR_SHOW_MS)
                 endTurn()
             }
         }
+    }
+
+    private class Said(val text: String, val end: CompletableDeferred<String?>)
+
+    /** Speaks [chunks] sentence by sentence as they arrive (Thinking until audio starts, then Speaking). Returns once all text is queued. */
+    private suspend fun speak(chunks: Flow<String>): Said {
+        val spoken = StringBuilder()
+        val end = CompletableDeferred<String?>()
+        speaker.begin(
+            onStart = { SahuBus.set(SahuState.Speaking(spoken.toString().trim())) },
+            onWord = { SahuBus.wordPulse.value++ },
+            onLevel = { SahuBus.speakLevel.value = it }, // any thread; StateFlow is thread-safe
+            onEnd = { end.complete(it) },
+        )
+        val say = { sentence: String ->
+            spoken.append(sentence).append(' ')
+            speaker.enqueue(sentence)
+            if (SahuBus.state.value is SahuState.Speaking) SahuBus.caption.value = spoken.toString().trim()
+        }
+        val splitter = SentenceSplitter()
+        chunks.collect { splitter.add(it).forEach(say) }
+        splitter.flush()?.let(say)
+        if (spoken.isNotEmpty()) speaker.finish()
+        return Said(spoken.toString().trim(), end)
+    }
+
+    /** Waits for playback to end. On a TTS error shows it, ends the turn and returns false. */
+    private suspend fun finishSpeaking(said: Said): Boolean {
+        val err = said.end.await() ?: return true
+        Log.w(TAG, "tts: $err")
+        SahuBus.set(SahuState.Error(err)) // the pill shows err
+        delay(VoiceConfig.ERROR_SHOW_MS)
+        endTurn()
+        return false
     }
 
     /** Main thread: stop listening / generating / speaking and go back to waiting. */
@@ -271,16 +306,18 @@ class VoicePipeline(
         turnJob = null
         Brains.get(context).cancel()
         speaker.stop()
+        memory.clearPending()
         endTurn()
     }
 
-    private fun endTurn(notice: String? = null) {
+    /** [listenAgain]: Sahu asked a question, so start listening for the answer right away. */
+    private fun endTurn(notice: String? = null, listenAgain: Boolean = false) {
         if (notice != null) SahuBus.notice.value = notice
         SahuBus.speakLevel.value = null
         SahuBus.set(SahuState.Idle)
         resetWake = true
         synchronized(modeLock) { mode = Mode.WAITING }
-        if (!wakeEnabled) onIdle()
+        if (listenAgain) talkRequested = true else if (!wakeEnabled) onIdle()
     }
 
     private companion object {

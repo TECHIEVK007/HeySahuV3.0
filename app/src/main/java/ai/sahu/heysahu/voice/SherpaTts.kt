@@ -47,6 +47,7 @@ class SherpaTts(private val dir: File, private val model: VoiceConfig.TtsModel) 
     @Volatile private var callbacks: Callbacks? = null
     @Volatile private var firstQueuedAt = 0L
     @Volatile private var alive = true
+    @Volatile private var paused = false
     private var tts: OfflineTts? = null // synth thread only
     @Volatile private var sampleRate = 0
     @Volatile private var track: AudioTrack? = null
@@ -64,6 +65,7 @@ class SherpaTts(private val dir: File, private val model: VoiceConfig.TtsModel) 
         stop()
         callbacks = Callbacks(onStart, onLevel, onEnd)
         firstQueuedAt = 0L
+        paused = false
     }
 
     override fun enqueue(text: String) {
@@ -85,6 +87,17 @@ class SherpaTts(private val dir: File, private val model: VoiceConfig.TtsModel) 
             it.pause()
             it.flush()
         }
+    }
+
+    override fun pause() {
+        paused = true
+        track?.pause()
+    }
+
+    override fun resume() {
+        if (!paused) return
+        paused = false
+        track?.play()
     }
 
     override fun shutdown() {
@@ -211,6 +224,10 @@ class SherpaTts(private val dir: File, private val model: VoiceConfig.TtsModel) 
                         callbacks?.onLevel?.invoke(VoiceConfig.level(sqrt(sum / n)))
                         // Non-blocking writes so stop() takes effect within a few ms.
                         var w = 0
+                        while (paused && item.session == session.get()) {
+                            Thread.sleep(20)
+                            playEnd += 20 // the estimate moves with the pause
+                        }
                         while (w < n && item.session == session.get()) {
                             val r = t.write(item.samples, off + w, n - w, AudioTrack.WRITE_NON_BLOCKING)
                             if (r < 0) break
@@ -223,8 +240,10 @@ class SherpaTts(private val dir: File, private val model: VoiceConfig.TtsModel) 
                 }
                 is End -> {
                     t.stop() // plays out whatever is still buffered, even below the start threshold
-                    val wait = playEnd - SystemClock.uptimeMillis() + 120
-                    if (wait > 0) Thread.sleep(wait)
+                    while (item.session == session.get() && (paused || SystemClock.uptimeMillis() < playEnd + 120)) {
+                        Thread.sleep(20)
+                        if (paused) playEnd += 20
+                    }
                     if (item.session == session.get()) {
                         val cb = callbacks
                         callbacks = null
