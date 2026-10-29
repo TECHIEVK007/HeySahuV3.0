@@ -25,6 +25,9 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -89,6 +92,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 
 enum class Tab { Home, Chats, You }
 
+/** Process-wide: the intro plays once per cold start, not when the activity is recreated or resumed. */
+private var introShown = false
+
 private val SahuColors = darkColorScheme(primary = Cyan, background = Bg, surface = CardBg, onSurface = TextPrimary)
 
 @Composable
@@ -108,9 +114,19 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
     var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val withMic = { action: () -> Unit -> if (hasMicPermission(context)) action() else pendingMicAction = action }
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    var showIntro by remember { mutableStateOf(!introShown) }
+    val reduceMotion = rememberReduceMotion()
 
     MaterialTheme(colorScheme = SahuColors) {
-        CoreContent(
+        Crossfade(showIntro, animationSpec = if (reduceMotion) snap() else tween(250), label = "intro") { intro ->
+            if (intro) {
+                IntroScreen(onDone = {
+                    introShown = true
+                    showIntro = false
+                })
+                return@Crossfade
+            }
+            CoreContent(
             state, caption, amplitude, profile, wakeRunning, lastWake, notice, wordPulse, speakLevel, ttsName, tab,
             onTab = { tab = it },
             onTalk = { withMic { WakeService.talk(context) } },
@@ -118,7 +134,9 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
                 if (wakeRunning) WakeService.setWake(context, false) else withMic { WakeService.setWake(context, true) }
             },
             onDebugCycle = vm::debugCycle,
-        )
+            )
+        }
+        if (showIntro) return@MaterialTheme
         val brainHelp by vm.brainHelp.collectAsStateWithLifecycle()
         brainHelp?.let { BrainHelpDialog(it, onDismiss = vm::dismissBrainHelp) }
         pendingMicAction?.let { action ->

@@ -46,10 +46,20 @@ private const val FLOAT_PERIOD_S = 3f
 /**
  * The robot with a Compose-drawn face, floating over a state-colored glow. Square; size it with [modifier].
  * [level] = mic level 0..1 (Listening eyes). Speaking mouth: [speakLevel] (real level of the voice audio) when
- * non-null, else [wordPulse] (increments per spoken word).
+ * non-null, else [wordPulse] (increments per spoken word). Intro only: [faceAlpha] fades the face in,
+ * [blinkOverride] replaces the random blink. With "Remove animations" on, the robot neither floats nor blinks.
  */
 @Composable
-fun SahuRobot(state: SahuState, level: Float, wordPulse: Long, speakLevel: Float?, modifier: Modifier = Modifier) {
+fun SahuRobot(
+    state: SahuState,
+    level: Float,
+    wordPulse: Long,
+    speakLevel: Float?,
+    modifier: Modifier = Modifier,
+    faceAlpha: Float = 1f,
+    blinkOverride: Float? = null,
+) {
+    val reduceMotion = rememberReduceMotion()
     val glow by animateColorAsState(state.glowColor, tween(700), label = "glow")
     // Expressions cross-fade by weight, so state changes morph instead of snapping.
     val idleW by animateFloatAsState(if (state == SahuState.Idle) 1f else 0f, tween(350), label = "idle")
@@ -64,8 +74,8 @@ fun SahuRobot(state: SahuState, level: Float, wordPulse: Long, speakLevel: Float
         while (true) withFrameNanos { time = (it - start) / 1_000_000_000f }
     }
     val blink = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        while (true) {
+    LaunchedEffect(reduceMotion, blinkOverride != null) {
+        while (!reduceMotion && blinkOverride == null) {
             delay(Random.nextLong(3_000, 5_001))
             blink.animateTo(1f, tween(90))
             blink.animateTo(0f, tween(140))
@@ -81,7 +91,7 @@ fun SahuRobot(state: SahuState, level: Float, wordPulse: Long, speakLevel: Float
         mouth.animateTo(0.25f, tween(260))
     }
     val voiceLevel by animateFloatAsState(speakLevel ?: 0f, tween(60), label = "voice")
-    val floatPx = with(LocalDensity.current) { 6.dp.toPx() }
+    val floatPx = if (reduceMotion) 0f else with(LocalDensity.current) { 6.dp.toPx() }
     val bob = { sin(time * 2f * PI.toFloat() / FLOAT_PERIOD_S) } // -1..1
 
     Box(modifier.aspectRatio(1f)) {
@@ -116,7 +126,8 @@ fun SahuRobot(state: SahuState, level: Float, wordPulse: Long, speakLevel: Float
                     val fallback = if (time - lastWordAt > 0.7f) abs(sin(time * 11f) * 0.7f + sin(time * 17.3f) * 0.3f) * 0.6f else 0f
                     max(mouth.value, fallback)
                 }
-                drawFace(v, time, blink.value, level, mouthOpen, idleW, listenW, thinkW, speakW, errorW)
+                val f = faceAlpha
+                drawFace(v, time, blinkOverride ?: blink.value, level, mouthOpen, idleW * f, listenW * f, thinkW * f, speakW * f, errorW * f)
             }
         }
     }
