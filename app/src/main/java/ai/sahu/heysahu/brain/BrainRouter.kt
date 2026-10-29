@@ -41,6 +41,7 @@ class BrainRouter(
         val configured = CloudProvider.entries.filter { settings.config(it) != null }
         return when (val d = decide(tier, prefs.mode, prefs.cloudDefault, configured, isOnline(), !localFailed && local != null && ai.sahu.heysahu.models.ModelManager.isInstalled(context, ai.sahu.heysahu.models.ModelCatalog.GEMMA))) {
             Decision.Local -> {
+                SahuBus.chatSetupRequired.value = false
                 SahuBus.replySource.value = ReplySource.ON_DEVICE.label
                 flow {
                     try {
@@ -56,9 +57,11 @@ class BrainRouter(
             }
             is Decision.Unavailable -> {
                 SahuBus.replySource.value = ReplySource.ON_DEVICE.label
-                flowOf(BrainOut.Text(d.speech))
+                SahuBus.chatSetupRequired.value = true
+                throw BrainException("Chat setup needed · open Set up chat", setupRequired = true)
             }
             is Decision.Cloud -> {
+                SahuBus.chatSetupRequired.value = false
                 val config = settings.config(d.provider)!!
                 val brain = OpenAiCompatibleBrain(config).also { cloud = it }
                 SahuBus.replySource.value = d.provider.source.label
@@ -125,7 +128,7 @@ class BrainRouter(
         private const val TAG = "SahuBrain"
 
         const val OFFLINE_SPEECH = "I'm offline right now, so I can only do things on your phone, like setting an alarm or a timer, or calling someone."
-        const val NOT_SET_UP_SPEECH = "My cloud brain isn't set up yet. You can add one in Settings. Until then I can still set alarms, timers, and make calls."
+        const val NOT_SET_UP_SPEECH = "Chat is not configured. Download Gemma in Storage for offline chat, or add a provider in Settings > Brain. Phone actions still work."
         const val NO_LOCAL_SPEECH = "This phone can't run my on-device brain. Switch Brain mode to Auto in Settings to use the cloud. I can still set alarms and timers."
 
         /**

@@ -77,3 +77,15 @@ internal fun DebugCopyCommand(help: BrainHelp) {
         }) { Text("Copy command", color = Cyan) }
     }
 }
+
+
+@Composable
+internal fun DebugOnboardingDiagnostics() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    TextButton(onClick = { scope.launch {
+        try { TestLog.share(context) }
+        catch (c: kotlinx.coroutines.CancellationException) { throw c }
+        catch (_: Exception) { ai.sahu.heysahu.core.SahuBus.notice.value = "Could not open diagnostic sharing" }
+    } }) { Text("Share diagnostic log", color = Cyan) }
+}

@@ -44,6 +44,8 @@ object DataReset {
         }
         SahuBus.permissionAsk.value = null
         SahuBus.brainHelp.value = null
+        SahuBus.chatSetupRequired.value = false
+        context.getSharedPreferences("model_jobs", Context.MODE_PRIVATE).edit().clear().apply()
         SahuBus.caption.value = "Say Hey Sahu"
         val store = MemoryStore.get(context)
         store.forgetEverything()

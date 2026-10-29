@@ -3,7 +3,8 @@ package ai.sahu.heysahu.models
 /**
  * Downloadable models: ONE place for URLs and SHA-256 hashes.
  *
- * TODO(hosting): replace every "TODO" URL and hash with your own hosting before release. Don't point release
+ * Gemma is pinned to its public, non-gated LiteRT Community revision and published LFS SHA-256.
+ * Voice entries still require hosting. Replace their TODO values before enabling them. Don't point release
  * builds at gated Hugging Face URLs. Until an entry is configured, the app refuses to download it and explains how
  * to install it instead (debug: `adb push` into the same models/ folder, which keeps working either way).
  *
@@ -34,9 +35,9 @@ object ModelCatalog {
 
     val GEMMA = Entry(
         id = "gemma", title = "Offline brain (Gemma 4 E2B)", kind = Kind.BRAIN,
-        downloadBytes = 2_590_000_000, installedBytes = 2_590_000_000,
-        url = "$PLACEHOLDER: https://your-host.example/models/gemma-4-E2B-it.litertlm",
-        sha256 = "$PLACEHOLDER: sha256 of gemma-4-E2B-it.litertlm",
+        downloadBytes = 2_588_147_712L, installedBytes = 2_588_147_712L,
+        url = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/6e5c4f1e395deb959c494953478fa5cec4b8008f/gemma-4-E2B-it.litertlm",
+        sha256 = "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c",
         target = "gemma-4-E2B-it.litertlm", isZip = false, marker = "gemma-4-E2B-it.litertlm",
     )
 

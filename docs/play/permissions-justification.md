@@ -24,13 +24,13 @@ they do not grant a boot-time microphone exemption. No CALL_PHONE, SEND_SMS, REA
 ## Exact user-facing explanations
 
 Onboarding Microphone:
-> So I can hear “Hey Sahu” and what you say. Audio is processed on this phone and not recorded.
+> So I can hear “Hey Sahu” and what you say. Audio is processed on this phone and not stored.
 
 Onboarding Notifications:
 > Shows when I'm listening, with a Stop button. Optional.
 
 Onboarding after denial:
-> Without the microphone I can't hear you. You can allow it later from the mic button or in Android Settings.
+> You can continue without these permissions. Allow microphone access before testing wake words. Notifications may also be blocked in Android's notification or channel settings.
 
 Home microphone gate:
 > Microphone: Sahu listens for “Hey Sahu” or “Sahana”. Detection runs entirely on this phone. Audio is not recorded, stored, or sent anywhere.

@@ -70,13 +70,21 @@ object ModelFiles {
         return availableBytes >= need
     }
 
-    fun valid(root: File, e: ModelCatalog.Entry): Boolean {
+    fun valid(root: File, e: ModelCatalog.Entry, allowDebugInstall: Boolean = ai.sahu.heysahu.BuildConfig.DEBUG): Boolean {
         val required = when (e.id) {
             "kokoro" -> listOf("model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-zh.txt")
             "piper" -> listOf("en_US-amy-medium.onnx", "tokens.txt")
             else -> emptyList()
         }
-        if (!e.isZip) return File(root, e.target).let { it.isFile && it.canRead() && it.length() >= e.installedBytes * 9 / 10 }
+        if (!e.isZip) {
+            val file = File(root, e.target)
+            if (!file.isFile || !file.canRead()) return false
+            val receipt = File(root, e.target + ".verified")
+            if (receipt.isFile) return try {
+                file.length() == e.installedBytes && receipt.readLines() == listOf(e.sha256, e.installedBytes.toString())
+            } catch (_: Exception) { false }
+            return allowDebugInstall && file.length() >= e.installedBytes * 9 / 10 // legacy debug adb installs only
+        }
         val folder = File(root, e.target)
         return required.all { File(folder, it).let { f -> f.isFile && f.canRead() && f.length() > 0 } } &&
             File(folder, "espeak-ng-data").walkTopDown().any { it.isFile && it.length() > 0 }
@@ -111,6 +119,8 @@ object ModelManager {
             )
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS) // network drops retry and resume
             .build()
+        if (!ModelCatalog.isConfigured(e)) return
+        context.getSharedPreferences("model_jobs", Context.MODE_PRIVATE).edit().putString(e.id, request.id.toString()).apply()
         WorkManager.getInstance(context).enqueueUniqueWork(workName(e), ExistingWorkPolicy.KEEP, request)
     }
 
@@ -127,6 +137,7 @@ object ModelManager {
             lock(e).withLock {
             if (e.kind == ModelCatalog.Kind.BRAIN) Brains.get(context).unload()
             File(dir(context), e.target).deleteRecursively()
+            File(dir(context), e.target + ".verified").delete()
             File(dir(context), "${e.id}.part").delete()
             File(dir(context), "${e.target}.unpacking").deleteRecursively()
         }
@@ -138,7 +149,10 @@ object ModelManager {
 
     /** The current (latest) download job for [e], or null if none. */
     fun work(context: Context, e: ModelCatalog.Entry): Flow<WorkInfo?> =
-        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(workName(e)).map { it.lastOrNull() }
+        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(workName(e)).map { jobs ->
+            val latest = context.getSharedPreferences("model_jobs", Context.MODE_PRIVATE).getString(e.id, null)
+            jobs.firstOrNull { it.id.toString() == latest } ?: jobs.firstOrNull { !it.state.isFinished } ?: jobs.lastOrNull()
+        }
 
     const val TAG = "SahuModels"
 }
@@ -156,23 +170,26 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             if (!ModelFiles.hasSpace(StatFs(dir.path).availableBytes, e, part.length())) {
                 return@withContext fail("Not enough free space (needs about ${(e.downloadBytes + if (e.isZip) e.installedBytes else 0) / 1_000_000_000.0} GB)")
             }
-            try { setForeground(foreground(e, 0)) } catch (c: CancellationException) { throw c } catch (_: Exception) { } // keeps long downloads alive; not allowed in some background states
-
-            fetch(e, part)
-            val hash = ModelFiles.sha256Hex(part)
-            if (!hash.equals(e.sha256, ignoreCase = true)) {
-                part.delete()
-                Log.w(ModelManager.TAG, "${e.id}: hash mismatch")
-                return@withContext fail("The download was damaged; please try again")
+            try { setForeground(foreground(e, 0)) }
+            catch (c: CancellationException) { throw c }
+            catch (error: Exception) { return@withContext fail("Open the app and retry so Android can show the download notification.") }
+            val transfer = VerifiedModelDownload()
+            transfer.fetch(e, part, { StatFs(dir.path).availableBytes }) { done, total, phase ->
+                setProgress(workDataOf(KEY_DONE to done, KEY_TOTAL to total, KEY_PHASE to phase))
+                try { setForeground(foreground(e, if (total > 0) (done * 100 / total).toInt() else 0, phase)) }
+                catch (c: CancellationException) { throw c }
+                catch (error: Exception) { throw DownloadRejected("Android stopped the download notification. Open the app and retry.") }
             }
-            currentCoroutineContext().ensureActive()
-            install(e, part, dir)
+            setProgress(workDataOf(KEY_DONE to e.downloadBytes, KEY_TOTAL to e.downloadBytes, KEY_PHASE to "Installing"))
+            if (e.isZip) install(e, part, dir) else transfer.publish(e, part, dir)
             ModelManager.changed()
             if (e.kind == ModelCatalog.Kind.VOICE) Handler(Looper.getMainLooper()).post { VoiceModels.resetTts() }
             Log.i(ModelManager.TAG, "${e.id}: installed")
             Result.success()
         } catch (c: CancellationException) {
             throw c
+        } catch (rejected: DownloadRejected) {
+            return@withContext fail(rejected.message ?: "Download rejected")
         } catch (io: IOException) {
             Log.w(ModelManager.TAG, "${e.id}: network problem, will resume", io)
             if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else fail("Download keeps failing; check your connection")
@@ -182,50 +199,6 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         }
     }
 
-    }
-
-    private suspend fun fetch(e: ModelCatalog.Entry, part: File) {
-        var have = part.length()
-        val conn = (URL(e.url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            if (have > 0) setRequestProperty("Range", "bytes=$have-")
-        }
-        try {
-            val code = conn.responseCode
-            if (code == 416) { part.delete(); throw IOException("partial file no longer resumable") }
-            val append = code == HttpURLConnection.HTTP_PARTIAL
-            if (append && !conn.getHeaderField("Content-Range").orEmpty().startsWith("bytes $have-")) {
-                part.delete()
-                throw IOException("invalid resume response")
-            }
-            if (code != HttpURLConnection.HTTP_OK && !append) throw IOException("HTTP $code")
-            if (!append) have = 0 // server ignored the Range: start over
-            val total = if (append) have + conn.contentLengthLong else conn.contentLengthLong
-            var lastReport = 0L
-            conn.inputStream.use { input ->
-                java.io.FileOutputStream(part, append).use { out ->
-                    val buf = ByteArray(1 shl 16)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        if (isStopped) throw CancellationException("cancelled") // keeps the .part for a later resume
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        have += n
-                        val now = System.currentTimeMillis()
-                        if (now - lastReport > 500) {
-                            lastReport = now
-                            setProgress(workDataOf(KEY_DONE to have, KEY_TOTAL to total))
-                            try { setForeground(foreground(e, if (total > 0) (have * 100 / total).toInt() else 0)) } catch (c: CancellationException) { throw c } catch (_: Exception) { }
-                        }
-                    }
-                }
-            }
-            if (total > 0 && have < total) throw IOException("incomplete: $have of $total")
-        } finally {
-            conn.disconnect()
-        }
     }
 
     private suspend fun install(e: ModelCatalog.Entry, part: File, dir: File) {
@@ -276,14 +249,15 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
 
     private fun fail(message: String) = Result.failure(workDataOf(KEY_ERROR to message))
 
-    private fun foreground(e: ModelCatalog.Entry, percent: Int): ForegroundInfo {
+    private fun foreground(e: ModelCatalog.Entry, percent: Int, phase: String = "Downloading"): ForegroundInfo {
         val nm = applicationContext.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Model downloads", NotificationManager.IMPORTANCE_LOW))
         val n = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(R.drawable.ic_mic)
-            .setContentTitle("Downloading ${e.title}")
-            .setProgress(100, percent, percent == 0)
+            .setContentTitle("$phase · ${e.title}")
+            .setProgress(100, percent, percent == 0 || phase != "Downloading")
             .setOngoing(true)
+            .addAction(0, "Cancel", WorkManager.getInstance(applicationContext).createCancelPendingIntent(id))
             .build()
         return if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(e.id.hashCode(), n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else ForegroundInfo(e.id.hashCode(), n)
@@ -294,6 +268,7 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         const val KEY_DONE = "done"
         const val KEY_TOTAL = "total"
         const val KEY_ERROR = "error"
+        const val KEY_PHASE = "phase"
         private const val CHANNEL = "downloads"
         private const val MAX_ATTEMPTS = 8
     }

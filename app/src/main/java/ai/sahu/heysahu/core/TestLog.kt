@@ -53,6 +53,8 @@ object TestLog {
                     appendLine("Created: $stamp")
                     appendLine("----")
                     append(log)
+                    appendLine("\n--- Lifecycle / previous exit evidence ---")
+                    append(CrashJournal.read(context))
                 }
             )
         }

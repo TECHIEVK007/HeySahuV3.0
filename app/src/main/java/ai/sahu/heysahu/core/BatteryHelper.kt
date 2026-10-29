@@ -62,7 +62,8 @@ object BatteryHelper {
     }
 
     fun isUnrestricted(context: Context) =
-        context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
+        try { context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true }
+        catch (e: Exception) { CrashJournal.record("battery status", e); false }
 
     /** Opens the best available screen. Returns false only if nothing could be opened. */
     fun open(context: Context, oem: Oem): Boolean {

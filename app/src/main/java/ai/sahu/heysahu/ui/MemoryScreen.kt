@@ -1,5 +1,15 @@
 package ai.sahu.heysahu.ui
 
+import ai.sahu.heysahu.memory.MemoryLoadState
+import ai.sahu.heysahu.memory.memoryStates
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import ai.sahu.heysahu.memory.FactSource
 import ai.sahu.heysahu.memory.MemoryFact
 import ai.sahu.heysahu.memory.MemoryStore
@@ -58,19 +68,27 @@ fun MemoryScreen() {
     val context = LocalContext.current
     val store = remember { MemoryStore.get(context) }
     val scope = rememberCoroutineScope()
-    val all by store.facts.collectAsState(initial = null)
-    var query by remember { mutableStateOf("") }
-    val searched by produceState<List<MemoryFact>?>(null, query, all) {
-        value = if (query.isBlank()) null else store.search(query, limit = 100)
+    var query by rememberSaveable { mutableStateOf("") }
+    var retry by remember { mutableIntStateOf(0) }
+    val loading = remember(store, query, retry) { memoryStates(store.facts, query) { store.search(it, limit = 100) } }
+    val state by androidx.compose.runtime.key(loading) { loading.collectAsState(initial = MemoryLoadState.Loading) }
+    val all = (state as? MemoryLoadState.Ready)?.all
+    val facts = (state as? MemoryLoadState.Ready)?.visible.orEmpty()
+    var actionError by remember { mutableStateOf<String?>(null) }
+    fun action(block: suspend () -> Unit) {
+        scope.launch {
+            try { block(); actionError = null }
+            catch (c: kotlinx.coroutines.CancellationException) { throw c }
+            catch (_: Exception) { actionError = "Could not update memories. Please try again." }
+        }
     }
-    val facts = searched ?: all.orEmpty()
     var editing by remember { mutableStateOf<MemoryFact?>(null) }
     var confirmForgetAll by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Memory", color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Memory", color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                 if (!all.isNullOrEmpty()) {
                     TextButton(onClick = { confirmForgetAll = true }) { Text("Forget everything", color = Red, fontSize = 13.sp) }
                 }
@@ -80,7 +98,7 @@ fun MemoryScreen() {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Search memories", color = TextDim) },
+                label = { Text("Search memories", color = TextDim) },
                 leadingIcon = { Icon(Icons.Outlined.Search, null, tint = TextDim) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
@@ -91,17 +109,27 @@ fun MemoryScreen() {
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(12.dp))
-            when {
-                all == null -> Unit
-                facts.isEmpty() -> Empty(
-                    if (query.isBlank()) "Nothing remembered yet.\nSay “Remember that …”" else "No memories match “$query”."
-                )
-                else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
-                    items(facts, key = { it.id }) { fact ->
-                        FactRow(fact, onEdit = { editing = fact }, onDelete = { scope.launch { store.delete(fact) } })
+            actionError?.let { Text(it, color = Red, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    state == MemoryLoadState.Loading -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        CircularProgressIndicator(color = Cyan)
+                        Text("Loading memories…", color = TextPrimary)
                     }
-                    item { Spacer(Modifier.height(12.dp)) }
-                }
+                    state == MemoryLoadState.Failed -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        Text("Could not load memories. Your saved data has not been deleted.", color = TextPrimary)
+                        TextButton(onClick = { retry++ }) { Text("Retry", color = Cyan) }
+                    }
+                    facts.isEmpty() -> Empty(
+                        if (query.isBlank()) "Nothing remembered yet.\nSay “Remember that …”" else "No memories match “$query”."
+                    )
+                    else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
+                        items(facts, key = { it.id }) { fact ->
+                            FactRow(fact, onEdit = { editing = fact }, onDelete = { action { store.delete(fact) } })
+                        }
+                        item { Spacer(Modifier.height(12.dp)) }
+                    }
+            }
             }
         }
     }
@@ -120,7 +148,7 @@ fun MemoryScreen() {
             },
             confirmButton = {
                 TextButton(enabled = text.isNotBlank(), onClick = {
-                    scope.launch { store.update(fact.copy(text = text.trim())) }
+                    action { store.update(fact.copy(text = text.trim())) }
                     editing = null
                 }) { Text("Save", color = Cyan) }
             },
@@ -136,7 +164,7 @@ fun MemoryScreen() {
             text = { Text("Sahu will delete all ${all?.size ?: 0} memories from this phone. This can't be undone.", color = TextSecondary) },
             confirmButton = {
                 TextButton(onClick = {
-                    scope.launch { store.forgetEverything() }
+                    action { store.forgetEverything() }
                     confirmForgetAll = false
                 }) { Text("Forget everything", color = Red) }
             },

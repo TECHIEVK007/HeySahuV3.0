@@ -46,7 +46,7 @@ interface Brain {
 data class BrainHelp(val title: String, val body: String, val command: String?)
 
 /** [userMessage] is short enough for the status pill. */
-class BrainException(val userMessage: String, val help: BrainHelp? = null, cause: Throwable? = null) : Exception(userMessage, cause)
+class BrainException(val userMessage: String, val help: BrainHelp? = null, cause: Throwable? = null, val setupRequired: Boolean = false) : Exception(userMessage, cause)
 
 /** Brain for this device's tier, plus the conversation history. Process-wide so they outlive the voice service. */
 object Brains {

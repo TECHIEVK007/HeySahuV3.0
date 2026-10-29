@@ -34,6 +34,8 @@ object SahuBus {
     val amplitude = MutableStateFlow(0f)
     /** Wake-word listening is switched on (the service may also run briefly for a single tap-to-talk turn). */
     val wakeRunning = MutableStateFlow(false)
+    /** Recorder and keyword engine are ready, rather than merely requested. */
+    val wakeReady = MutableStateFlow(false)
     val lastWake = MutableStateFlow<WakeDetection?>(null)
     /** Short transient message for the status pill, e.g. "Didn't catch that". Cleared by the ViewModel. */
     val notice = MutableStateFlow<String?>(null)
@@ -41,6 +43,7 @@ object SahuBus {
     val wordPulse = MutableStateFlow(0L)
     /** Instructions the user must act on (e.g. push the model file); shown as a dialog until dismissed. */
     val brainHelp = MutableStateFlow<BrainHelp?>(null)
+    val chatSetupRequired = MutableStateFlow(false)
     /** Level 0..1 of the voice audio being played, when the engine can measure it (sherpa); null otherwise. */
     val speakLevel = MutableStateFlow<Float?>(null)
     /** Voice engine used for the last reply, for the debug menu. */

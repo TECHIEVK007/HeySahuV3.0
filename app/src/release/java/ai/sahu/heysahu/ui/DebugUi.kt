@@ -10,3 +10,5 @@ import androidx.compose.ui.Modifier
 @Composable internal fun DebugMenu(profile: DeviceProfile, lastWake: WakeDetection?, ttsName: String, onDebugCycle: () -> Unit, modifier: Modifier) = Unit
 @Composable internal fun DebugBrainCommand(help: BrainHelp) = Unit
 @Composable internal fun DebugCopyCommand(help: BrainHelp) = Unit
+
+@Composable internal fun DebugOnboardingDiagnostics() = Unit
