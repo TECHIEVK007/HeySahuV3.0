@@ -26,8 +26,14 @@ import kotlin.math.sqrt
  * thread streams sentence N into one AudioTrack. Every queued item carries a session id; [stop] bumps it, so stale
  * audio is dropped and playback halts at once.
  */
-class SherpaTts(private val dir: File, private val model: VoiceConfig.TtsModel) : TtsEngine {
-    override val name = if (model == VoiceConfig.TtsModel.KOKORO) "${model.label} ${VoiceConfig.KOKORO_VOICE}" else model.label
+class SherpaTts(
+    private val dir: File,
+    private val model: VoiceConfig.TtsModel,
+    /** Kokoro speaker name (Settings); read per sentence so a change applies right away. */
+    private val voice: () -> String = { VoiceConfig.KOKORO_VOICE },
+    private val speed: () -> Float = { VoiceConfig.TTS_SPEED },
+) : TtsEngine {
+    override val name get() = if (model == VoiceConfig.TtsModel.KOKORO) "${model.label} ${voice()}" else model.label
 
     private enum class Load { LOADING, READY, FAILED }
 
@@ -51,7 +57,11 @@ class SherpaTts(private val dir: File, private val model: VoiceConfig.TtsModel) 
     private var tts: OfflineTts? = null // synth thread only
     @Volatile private var sampleRate = 0
     @Volatile private var track: AudioTrack? = null
-    private val sid = if (model == VoiceConfig.TtsModel.KOKORO) VoiceConfig.KOKORO_VOICES.indexOf(VoiceConfig.KOKORO_VOICE) else VoiceConfig.PIPER_SPEAKER
+    private fun sid() = if (model == VoiceConfig.TtsModel.KOKORO) {
+        VoiceConfig.KOKORO_VOICES.indexOf(voice()).takeIf { it >= 0 } ?: VoiceConfig.KOKORO_VOICES.indexOf(VoiceConfig.KOKORO_VOICE)
+    } else {
+        VoiceConfig.PIPER_SPEAKER
+    }
     private val player = thread(start = false, name = "sahu-tts-play") { playLoop() }
 
     /** Model loaded and nothing has failed; otherwise the router uses Android TTS. */
@@ -150,7 +160,7 @@ class SherpaTts(private val dir: File, private val model: VoiceConfig.TtsModel) 
         val t0 = SystemClock.elapsedRealtime()
         var produced = 0
         try {
-            val audio = engine.generateWithCallback(text, sid, VoiceConfig.TTS_SPEED) { chunk ->
+            val audio = engine.generateWithCallback(text, sid(), speed()) { chunk ->
                 if (session.get() != s) {
                     0 // cancelled: stop generating
                 } else {
@@ -185,6 +195,11 @@ class SherpaTts(private val dir: File, private val model: VoiceConfig.TtsModel) 
             while (alive) playOne(queue.take())
         } catch (_: InterruptedException) {
             // shutdown
+        } catch (e: Exception) {
+            load = Load.FAILED
+            Log.e(TAG, "Voice playback failed", e)
+            val cb = callbacks
+            main.post { cb?.onEnd?.invoke("Voice output failed; the next reply uses the system voice") }
         } finally {
             track?.release()
         }

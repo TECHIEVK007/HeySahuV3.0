@@ -52,6 +52,8 @@ object SahuBus {
     fun setMood(m: Mood) { mood.value = m }
     /** Crisis support card (helpline with tap-to-dial) until the user closes it. */
     val crisisHelpline = MutableStateFlow<Helpline?>(null)
+    /** Onboarding's wake word demo: detections are reported but don't start a conversation. */
+    val wakeDemo = MutableStateFlow(false)
     /** HIGH-risk action waiting for yes / no. */
     val confirmCard = MutableStateFlow<ConfirmCard?>(null)
     val permissionAsk = MutableStateFlow<PermissionAsk?>(null)

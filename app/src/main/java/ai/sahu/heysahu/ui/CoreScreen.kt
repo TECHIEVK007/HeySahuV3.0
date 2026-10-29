@@ -5,6 +5,7 @@ import ai.sahu.heysahu.R
 import ai.sahu.heysahu.brain.BrainHelp
 import ai.sahu.heysahu.core.Mood
 import ai.sahu.heysahu.core.Moods
+import ai.sahu.heysahu.core.SahuPrefs
 import ai.sahu.heysahu.core.TestLog
 import ai.sahu.heysahu.safety.Helpline
 import ai.sahu.heysahu.tools.ConfirmCard
@@ -46,6 +47,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -101,10 +103,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 
 enum class Tab { Home, Chats, You }
 
+private enum class Screen { INTRO, ONBOARDING, HOME }
+
 /** Process-wide: the intro plays once per cold start, not when the activity is recreated or resumed. */
 private var introShown = false
 
 private val SahuColors = darkColorScheme(primary = Cyan, background = Bg, surface = CardBg, onSurface = TextPrimary)
+
+/** App theme: dark colours + Nunito everywhere. */
+@Composable
+fun SahuTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = SahuColors, typography = SahuTypography, content = content)
 
 @Composable
 fun CoreScreen(vm: SahuViewModel = viewModel()) {
@@ -131,6 +139,7 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     val permissionAsk by vm.permissionAsk.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val userPrefs by remember { SahuPrefs.get(context) }.state.collectAsStateWithLifecycle()
     val profile = remember { if (BuildConfig.DEBUG) DeviceProfile.read(context) else null }
     // What to do once the mic permission is granted; non-null shows the permission screen.
     var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -139,15 +148,29 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
     var showIntro by remember { mutableStateOf(!introShown) }
     val reduceMotion = rememberReduceMotion()
 
-    MaterialTheme(colorScheme = SahuColors) {
-        Crossfade(showIntro, animationSpec = if (reduceMotion) snap() else tween(250), label = "intro") { intro ->
-            if (intro) {
-                IntroScreen(onDone = {
-                    if (!introShown) scope.launch { Greeter.greet(context) } // once per cold start
-                    introShown = true
-                    showIntro = false
-                })
-                return@Crossfade
+    SahuTheme {
+        // Intro (cold start) → onboarding (first launch only) → Home.
+        val screen = when {
+            showIntro -> Screen.INTRO
+            !userPrefs.onboardingDone -> Screen.ONBOARDING
+            else -> Screen.HOME
+        }
+        Crossfade(screen, animationSpec = if (reduceMotion) snap() else tween(250), label = "screen") { s ->
+            when (s) {
+                Screen.INTRO -> {
+                    IntroScreen(onDone = {
+                        // Greet once per cold start, but not over the first-launch onboarding.
+                        if (!introShown && userPrefs.onboardingDone) scope.launch { Greeter.greet(context) }
+                        introShown = true
+                        showIntro = false
+                    })
+                    return@Crossfade
+                }
+                Screen.ONBOARDING -> {
+                    OnboardingScreen(onDone = { scope.launch { Greeter.greet(context) } })
+                    return@Crossfade
+                }
+                Screen.HOME -> Unit
             }
             CoreContent(
             state, caption, amplitude, profile, wakeRunning, lastWake, notice, wordPulse, speakLevel, ttsName, tab,
@@ -168,7 +191,7 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
             onDebugCycle = vm::debugCycle,
             )
         }
-        if (showIntro) return@MaterialTheme
+        if (screen != Screen.HOME) return@SahuTheme
         val brainHelp by vm.brainHelp.collectAsStateWithLifecycle()
         brainHelp?.let { BrainHelpDialog(it, onDismiss = vm::dismissBrainHelp) }
         permissionAsk?.let { PermissionAskDialog(it, onDone = vm::dismissPermissionAsk) }
@@ -330,7 +353,7 @@ fun CoreContent(
 
 @Composable
 private fun TopBar(profile: DeviceProfile?, lastWake: WakeDetection?, ttsName: String, onDebugCycle: () -> Unit, onSettings: () -> Unit) {
-    Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp)) {
+    Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp)) {
         Text(
             buildAnnotatedString {
                 append("Hey")
@@ -392,7 +415,7 @@ private fun BottomNav(tab: Tab, onTab: (Tab) -> Unit) {
             .background(NavBg)
             .drawBehind { drawLine(CardOutline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
             .navigationBarsPadding()
-            .height(64.dp),
+            .heightIn(min = 64.dp),
     ) {
         Tab.entries.forEach { t ->
             val selected = t == tab
@@ -434,7 +457,7 @@ private val previewProfile = DeviceProfile(
 )
 
 @Composable
-private fun HomePreview(state: SahuState, caption: String = "") = MaterialTheme(colorScheme = SahuColors) {
+private fun HomePreview(state: SahuState, caption: String = "") = SahuTheme {
     CoreContent(
         state, caption, 0f, previewProfile, wakeRunning = false, lastWake = null, notice = null, wordPulse = 0L,
         speakLevel = null, ttsName = "Kokoro af_heart",

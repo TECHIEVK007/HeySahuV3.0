@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,7 +51,10 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -112,7 +116,8 @@ fun HomeContent(
                     else -> "What’s on your mind?"
                 },
                 color = TextSecondary, fontSize = if (wide) 20.sp else 17.sp, textAlign = TextAlign.Center,
-                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = ContentMaxWidth),
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = ContentMaxWidth).semantics { liveRegion = LiveRegionMode.Polite },
             )
             Spacer(Modifier.height(if (short) 10.dp else 16.dp))
             StatusPill(state, wakeRunning, notice, replySource)
@@ -143,7 +148,8 @@ private fun StatusPill(state: SahuState, wakeRunning: Boolean, notice: String?, 
             .clip(CircleShape)
             .background(CardBg)
             .border(1.dp, CardOutline, CircleShape)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(7.dp).drawBehind {
@@ -159,7 +165,7 @@ private fun StatusPill(state: SahuState, wakeRunning: Boolean, notice: String?, 
 private fun ActionCard(icon: Painter, tint: Color, label: String, modifier: Modifier, onClick: () -> Unit) {
     Row(
         modifier
-            .height(56.dp)
+            .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(CardBg)
             .border(1.dp, CardOutline, RoundedCornerShape(14.dp))
@@ -192,13 +198,13 @@ private fun MicRow(wakeRunning: Boolean, level: Float, onTalk: () -> Unit, onTog
             Box(
                 Modifier
                     .align(Alignment.CenterEnd)
-                    .size(44.dp)
+                    .size(48.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(CardBg)
                     .border(1.dp, CardOutline, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(painterResource(R.drawable.ic_keyboard), "Keyboard", tint = TextSecondary, modifier = Modifier.size(20.dp))
+                Icon(painterResource(R.drawable.ic_keyboard), "Keyboard input, coming soon", tint = TextSecondary, modifier = Modifier.size(20.dp))
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -221,6 +227,8 @@ private fun MicButton(wakeRunning: Boolean, onTalk: () -> Unit, onToggleWake: ()
                     Brush.radialGradient(listOf(Cyan.copy(alpha = if (wakeRunning) 0.35f else 0.18f), Color.Transparent), center, size.minDimension * 0.85f),
                     radius = size.minDimension * 0.85f,
                 )
+                // Outer ring of the double ring.
+                drawCircle(Cyan.copy(alpha = 0.35f), radius = size.minDimension / 2 + 6.dp.toPx(), style = Stroke(1.5.dp.toPx()))
             }
             .clip(CircleShape)
             .background(Color(0xFF0F181E))

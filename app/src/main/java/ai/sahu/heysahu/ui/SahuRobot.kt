@@ -49,6 +49,15 @@ import kotlin.random.Random
 // The blank visor inside sahu_robot.webp, as fractions of the 1024 px image (measured from the PNG).
 private val VISOR = Rect(left = 0.267f, top = 0.175f, right = 0.730f, bottom = 0.477f)
 private const val FLOAT_PERIOD_S = 3f
+
+private val SahuState.a11yLabel: String
+    get() = when (this) {
+        SahuState.Idle -> "ready"
+        SahuState.Listening -> "listening"
+        SahuState.Thinking -> "thinking"
+        is SahuState.Speaking -> "speaking"
+        is SahuState.Error -> "error: $msg"
+    }
 private val CaringPink = Color(0xFFF2A7C3)
 
 private fun glowStops(glow: Color, k: Float) =
@@ -155,7 +164,7 @@ fun SahuRobot(
         }
         Box(Modifier.matchParentSize().graphicsLayer { translationY = bob() * floatPx }) {
             // Head and body drawn separately so the intro can show the head alone (matching the splash icon).
-            Canvas(Modifier.matchParentSize().semantics { contentDescription = "Sahu" }) {
+            Canvas(Modifier.matchParentSize().semantics { contentDescription = "Sahu, ${state.a11yLabel}" }) {
                 val dst = IntSize(size.width.toInt(), size.height.toInt())
                 val neck = size.height * NECK
                 clipRect(bottom = neck) { drawImage(image, dstSize = dst, filterQuality = FilterQuality.High) }

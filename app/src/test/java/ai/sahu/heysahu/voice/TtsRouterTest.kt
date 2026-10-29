@@ -9,9 +9,9 @@ import org.junit.Test
 class TtsRouterTest {
     @Test fun lightVoiceForCommandOnlyPhones() {
         val both = { _: VoiceConfig.TtsModel -> true }
-        assertEquals(KOKORO, TtsRouter.pickModel(BrainTier.FULL_LOCAL, both))
-        assertEquals(KOKORO, TtsRouter.pickModel(BrainTier.HYBRID, both))
-        assertEquals(PIPER_AMY, TtsRouter.pickModel(BrainTier.COMMAND_ONLY, both))
+        assertEquals(KOKORO, TtsRouter.pickModel(BrainTier.FULL_LOCAL, installed = both))
+        assertEquals(KOKORO, TtsRouter.pickModel(BrainTier.HYBRID, installed = both))
+        assertEquals(PIPER_AMY, TtsRouter.pickModel(BrainTier.COMMAND_ONLY, installed = both))
     }
 
     @Test fun fallsBackToWhateverIsInstalled() {

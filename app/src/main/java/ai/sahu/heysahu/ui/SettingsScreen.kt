@@ -63,6 +63,8 @@ fun SettingsScreen(onClose: () -> Unit) {
     val settings = remember { CloudSettings.get(context) }
     val prefs by settings.state.collectAsState()
     val tier = remember { DeviceProfile.read(context).tier }
+    var showLicenses by remember { mutableStateOf(false) }
+    if (showLicenses) return LicensesScreen(onClose = { showLicenses = false })
     BackHandler(onBack = onClose)
 
     Column(
@@ -86,36 +88,18 @@ fun SettingsScreen(onClose: () -> Unit) {
                     color = TextSecondary, fontSize = 13.sp,
                 )
                 val modes = listOf(BrainMode.ON_DEVICE to "On device", BrainMode.AUTO to "Auto", BrainMode.CLOUD_ONLY to "Cloud only")
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    modes.forEachIndexed { i, (mode, label) ->
-                        SegmentedButton(
-                            selected = prefs.mode == mode,
-                            onClick = { settings.setMode(mode) },
-                            shape = SegmentedButtonDefaults.itemShape(i, modes.size),
-                            colors = segmentColors(),
-                        ) { Text(label, fontSize = 13.sp) }
-                    }
-                }
+                ChoiceList(modes, prefs.mode, settings::setMode)
                 Text(
                     when (prefs.mode) {
                         BrainMode.ON_DEVICE -> "Only Gemma on this phone. Nothing is sent anywhere."
-                        BrainMode.AUTO -> "Gemma on this phone, unless you pick a default cloud brain below and you're online."
+                        BrainMode.AUTO -> "Uses an installed offline brain or your default cloud brain. If no offline model is usable, uses a configured cloud provider when online."
                         BrainMode.CLOUD_ONLY -> "Your cloud brain when online; Gemma if the cloud fails and this phone can run it."
                     },
                     color = TextDim, fontSize = 12.sp,
                 )
                 Text("Default cloud brain", color = TextSecondary, fontSize = 13.sp)
                 val defaults = listOf(null to "None", CloudProvider.OPENROUTER to "OpenRouter", CloudProvider.SAHU_CLOUD to "Sahu Cloud")
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    defaults.forEachIndexed { i, (p, label) ->
-                        SegmentedButton(
-                            selected = prefs.cloudDefault == p,
-                            onClick = { settings.setCloudDefault(p) },
-                            shape = SegmentedButtonDefaults.itemShape(i, defaults.size),
-                            colors = segmentColors(),
-                        ) { Text(label, fontSize = 13.sp) }
-                    }
-                }
+                ChoiceList(defaults, prefs.cloudDefault, settings::setCloudDefault)
             }
 
             Section("OpenRouter") {
@@ -149,6 +133,9 @@ fun SettingsScreen(onClose: () -> Unit) {
                 }
             }
 
+            VoiceSection()
+            WakeSection()
+
             Section("Conversation") {
                 val followUp by remember { SahuPrefs.get(context) }.followUp.collectAsState()
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -180,12 +167,11 @@ fun SettingsScreen(onClose: () -> Unit) {
                     "Audio never leaves this phone. A cloud brain only receives the text of your request, the recent conversation and Sahu's persona. Keys are encrypted with Android Keystore.",
                     color = TextDim, fontSize = 12.sp,
                 )
+                PrivacyActions(onAllDeleted = onClose)
             }
 
-            Section("About") {
-                Text("HeySahu ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", color = TextPrimary, fontSize = 15.sp)
-                Text("Created by Vamsi Krishna.", color = TextDim, fontSize = 12.sp)
-            }
+            StorageSection()
+            AboutSection(onLicenses = { showLicenses = true })
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -199,7 +185,7 @@ private fun segmentColors() = SegmentedButtonDefaults.colors(
 )
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()

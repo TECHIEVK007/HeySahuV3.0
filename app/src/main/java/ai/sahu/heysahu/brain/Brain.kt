@@ -61,11 +61,20 @@ object Brains {
         brain ?: create(context.applicationContext).also { brain = it }
     }
 
+    var onInvalidate: (() -> Unit)? = null
+
+    fun invalidateContext() {
+        onInvalidate?.invoke()
+        history.clear()
+        brain?.cancel()
+        brain?.unload()
+    }
+
     fun preload(context: Context) {
         try {
             get(context).preload()
-        } catch (e: Exception) {
-            Log.i("SahuBrain", "preload skipped: ${e.message}")
+        } catch (t: Throwable) { // incl. native load errors; never fatal at startup
+            Log.i("SahuBrain", "preload skipped: ${t.message}")
         }
     }
 

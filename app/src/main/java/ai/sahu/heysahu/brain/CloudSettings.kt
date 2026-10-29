@@ -81,6 +81,12 @@ class CloudSettings private constructor(context: Context) {
         _state.value = load()
     }
 
+    /** "Delete all data": settings and encrypted keys. */
+    fun clear() {
+        prefs.edit().clear().apply()
+        _state.value = load()
+    }
+
     /** Ready-to-use config for [provider], or null if it isn't fully set up (or the OpenRouter model isn't free). */
     fun config(provider: CloudProvider): CloudConfig? {
         val p = _state.value

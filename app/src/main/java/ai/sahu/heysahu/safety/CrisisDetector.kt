@@ -67,10 +67,17 @@ object CrisisDetector {
     }
 
     /** What Sahu says. Calm, supportive, no advice on methods or medicine, and the conversation continues. */
-    fun response(h: Helpline): String =
-        "I'm really glad you told me, and I'm here with you. You don't have to go through this alone. " +
+    fun response(h: Helpline): String {
+        val reachOut = if (h.number != null) {
             "Please talk to someone who can help right now: ${h.name} is ${h.hours} at ${h.number.toList().joinToString(" ")}. " +
-            "I've put the number on your screen. Would you like to tell me what's been happening?"
+                "I've put the number on your screen."
+        } else {
+            "Please contact your local emergency number or a trusted person right now. " +
+                "I've put a link on your screen to find a free helpline near you."
+        }
+        return "I'm really glad you told me, and I'm here with you. You don't have to go through this alone. " +
+            "$reachOut Would you like to tell me what's been happening?"
+    }
 
     private fun normalize(s: String) = s.lowercase().replace('’', '\'').replace(Regex("[^a-z0-9' ]"), " ").replace(Regex("\\s+"), " ").trim()
 }

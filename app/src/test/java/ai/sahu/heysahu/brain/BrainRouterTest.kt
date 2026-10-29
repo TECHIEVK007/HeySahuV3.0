@@ -14,6 +14,24 @@ import org.junit.Test
 import java.io.IOException
 
 class BrainRouterTest {
+    @Test fun missingLocalModelUsesConfiguredCloudInAuto() {
+        assertEquals(BrainRouter.Decision.Cloud(CloudProvider.OPENROUTER, false),
+            BrainRouter.decide(BrainTier.FULL_LOCAL, BrainMode.AUTO, null,
+                listOf(CloudProvider.OPENROUTER), true, localInstalled = false))
+    }
+    @Test fun missingLocalModelWithoutCloudOffersSetup() {
+        val d = BrainRouter.decide(BrainTier.FULL_LOCAL, BrainMode.AUTO, null, emptyList(), true, false)
+        assertTrue(d is BrainRouter.Decision.Unavailable)
+    }
+    @Test fun missingModelNeverBecomesOfflineFallback() {
+        assertTrue(BrainRouter.decide(BrainTier.FULL_LOCAL, BrainMode.AUTO, CloudProvider.OPENROUTER,
+            listOf(CloudProvider.OPENROUTER), false, false) is BrainRouter.Decision.Unavailable)
+    }
+    @Test fun explicitOnDeviceMissingModelExplainsInstallation() {
+        val d = BrainRouter.decide(BrainTier.FULL_LOCAL, BrainMode.ON_DEVICE, null, emptyList(), true, false)
+        assertTrue((d as BrainRouter.Decision.Unavailable).speech.contains("Install"))
+    }
+
     private val OR = CloudProvider.OPENROUTER
     private val SAHU = CloudProvider.SAHU_CLOUD
     private val both = listOf(OR, SAHU)

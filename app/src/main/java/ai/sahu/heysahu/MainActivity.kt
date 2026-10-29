@@ -2,6 +2,7 @@ package ai.sahu.heysahu
 
 import android.graphics.Color
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -22,7 +23,8 @@ class MainActivity : ComponentActivity() {
         // Warm everything up while the intro plays; nothing waits on these. All are no-ops once loaded.
         VoiceModels.tts(applicationContext) // main thread; Kokoro/Piper load on their own thread
         thread(name = "sahu-preload") {
-            VoiceModels.asr(applicationContext) // first, so the first tap doesn't lose words
+            // Failures here (missing/corrupt model, native load error) are logged; the pipeline retries and reports them.
+            runCatching { VoiceModels.asr(applicationContext) }.onFailure { Log.e("SahuVoice", "ASR preload failed", it) }
             Brains.preload(applicationContext) // Gemma (FULL_LOCAL only); keeps loading after the intro ends
         }
         setContent { CoreScreen() }

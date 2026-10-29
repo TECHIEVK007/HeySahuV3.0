@@ -77,6 +77,11 @@ class MemoryAgent(private val store: MemoryStore) {
         if (turnsSinceSuggestion < SUGGEST_EVERY || !MemoryText.looksPersonal(userText)) return null
         val raw = try {
             brain.complete(Persona.FACT_EXTRACTION_PROMPT, "Message: \"$userText\"")
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (e: LinkageError) {
+            Log.w(TAG, "fact extraction runtime unavailable", e)
+            null
         } catch (e: Exception) {
             Log.w(TAG, "fact extraction failed", e)
             null

@@ -55,6 +55,10 @@ interface MemoryDao {
 
     @Query("UPDATE memory_facts SET lastUsedAt = :time WHERE id IN (:ids)") suspend fun touch(ids: List<Long>, time: Long)
 
+    @Query("SELECT * FROM memory_facts ORDER BY createdAt") suspend fun allFacts(): List<MemoryFact>
+    @Query("SELECT * FROM conversation_turns ORDER BY createdAt") suspend fun allTurns(): List<ConversationTurn>
+    @Query("DELETE FROM conversation_turns") suspend fun deleteAllTurns()
+
     @Insert suspend fun insertTurn(turn: ConversationTurn)
     @Query("SELECT * FROM conversation_turns ORDER BY createdAt") fun turns(): Flow<List<ConversationTurn>>
 }

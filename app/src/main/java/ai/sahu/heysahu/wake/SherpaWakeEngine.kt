@@ -9,7 +9,8 @@ import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 
-class SherpaWakeEngine(assets: AssetManager) : WakeEngine {
+/** [threshold]: from the Settings sensitivity slider (WakeSensitivity); null = per-word defaults in WakeConfig. */
+class SherpaWakeEngine(assets: AssetManager, private val threshold: Float? = null) : WakeEngine {
     private val kws: KeywordSpotter
     private val stream: com.k2fsa.sherpa.onnx.OnlineStream
 
@@ -37,7 +38,7 @@ class SherpaWakeEngine(assets: AssetManager) : WakeEngine {
             ),
         )
         val keywordsText = assets.open(WakeConfig.KEYWORDS_FILE).bufferedReader().use { it.readText() }
-        stream = kws.createStream(WakeConfig.keywordsWithTuning(keywordsText))
+        stream = kws.createStream(WakeConfig.keywordsWithTuning(keywordsText, threshold))
     }
 
     override fun accept(samples: FloatArray): WakeDetection? {
@@ -50,7 +51,7 @@ class SherpaWakeEngine(assets: AssetManager) : WakeEngine {
                 val d = WakeDetection(
                     keyword = result.keyword,
                     tokens = result.tokens.toList(),
-                    threshold = WakeConfig.threshold(result.keyword),
+                    threshold = threshold ?: WakeConfig.threshold(result.keyword),
                     timeMillis = System.currentTimeMillis(),
                 )
                 Log.i(TAG, "wake: ${d.keyword} tokens=${d.tokens} threshold=${d.threshold} (no score exposed by sherpa-onnx)")

@@ -3,6 +3,7 @@ package ai.sahu.heysahu.ui
 import ai.sahu.heysahu.R
 import ai.sahu.heysahu.core.PermissionAsk
 import ai.sahu.heysahu.safety.Helpline
+import ai.sahu.heysahu.safety.Helplines
 import androidx.compose.ui.graphics.Color
 import ai.sahu.heysahu.tools.ConfirmCard
 import android.app.Activity
@@ -112,16 +113,25 @@ fun CrisisCardView(helpline: Helpline, onClose: () -> Unit, modifier: Modifier =
     ) {
         Text("You're not alone", color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
-        Text("${helpline.name} \u00b7 ${helpline.number} \u00b7 ${helpline.hours}", color = TextSecondary, fontSize = 14.sp)
-        Text("Trained counsellors, confidential.", color = TextDim, fontSize = 12.sp)
+        if (helpline.number != null) {
+            Text("${helpline.name} \u00b7 ${helpline.number} \u00b7 ${helpline.hours}", color = TextSecondary, fontSize = 14.sp)
+            Text("Trained counsellors, confidential.", color = TextDim, fontSize = 12.sp)
+        } else {
+            Text("Please contact your local emergency number or a trusted person.", color = TextSecondary, fontSize = 14.sp)
+            Text("findahelpline.com lists free, confidential helplines by country.", color = TextDim, fontSize = 12.sp)
+        }
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(onClick = onClose, modifier = Modifier.weight(1f)) { Text("Close", color = TextPrimary) }
             Button(
-                onClick = { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", helpline.number, null))) },
+                onClick = {
+                    val intent = helpline.number?.let { Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", it, null)) }
+                        ?: Intent(Intent.ACTION_VIEW, Uri.parse(helpline.url ?: Helplines.FIND_A_HELPLINE_URL))
+                    runCatching { context.startActivity(intent) }
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF2A7C3), contentColor = Bg),
                 modifier = Modifier.weight(1f),
-            ) { Text("Call ${helpline.number}") }
+            ) { Text(helpline.number?.let { "Call $it" } ?: "Find a helpline") }
         }
     }
 }

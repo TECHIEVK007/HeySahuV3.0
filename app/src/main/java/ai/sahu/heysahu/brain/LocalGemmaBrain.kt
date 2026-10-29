@@ -39,7 +39,7 @@ class LocalGemmaBrain(private val context: Context) : Brain {
     @Volatile private var dirty = false
     private var unloaded = false
 
-    private val modelFile: File get() = File(context.getExternalFilesDir("models"), MODEL_FILE)
+    private val modelFile: File get() = File(ai.sahu.heysahu.models.ModelManager.dir(context), MODEL_FILE)
 
     override fun preload() {
         synchronized(lock) { ensureEngine() }
@@ -92,7 +92,9 @@ class LocalGemmaBrain(private val context: Context) : Brain {
             val config = ConversationConfig(systemInstruction = Contents.of(system), maxOutputToken = 48)
             val conv = try {
                 engine.createConversation(config)
-            } catch (t: Throwable) {
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Exception) {
                 // The engine may allow only one live conversation: drop the chat one (rebuilt from history next turn).
                 Log.w(TAG, "second conversation refused; closing the chat conversation", t)
                 runCatching { conversation?.close() }
@@ -119,6 +121,8 @@ class LocalGemmaBrain(private val context: Context) : Brain {
             conversation = null
             engine = null
             inConversation.clear()
+            factsInPrompt = emptyList()
+            toolsInConversation = emptyList()
             dirty = false
             unloaded = true
             Log.i(TAG, "model unloaded")
@@ -138,11 +142,17 @@ class LocalGemmaBrain(private val context: Context) : Brain {
         if (unloaded) Log.i(TAG, "reloading model after idle unload")
         val (e, backend) = try {
             init(file, Backend.GPU()) to "GPU"
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
         } catch (t: Throwable) { // no OpenCL / unsupported GPU / driver issue
+            if (t !is Exception && t !is LinkageError) throw t
             Log.w(TAG, "GPU backend failed, falling back to CPU", t)
             try {
                 init(file, Backend.CPU()) to "CPU"
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
             } catch (t2: Throwable) {
+                if (t2 !is Exception && t2 !is LinkageError) throw t2
                 throw BrainException("Brain failed to load", cause = t2)
             }
         }
@@ -164,14 +174,14 @@ class LocalGemmaBrain(private val context: Context) : Brain {
     }
 
     /**
-     * Reuse the live conversation if it already holds [history] and every fact in [facts]; otherwise rebuild it
+     * Reuse the live conversation if it already holds [history] and exactly [facts]; otherwise rebuild it
      * from the last [MAX_TURNS] with [facts] in the system prompt. Most turns match no new facts, so the KV cache
      * usually survives.
      */
     private fun conversationFor(engine: Engine, history: List<Turn>, facts: List<String>, tools: List<ToolSpec>): Conversation {
         val live = conversation
         val toolNames = if (toolsSupported) tools.map { it.name } else emptyList()
-        val inSync = !dirty && inConversation.lastOrNull() == history.lastOrNull() && factsInPrompt.containsAll(facts) &&
+        val inSync = !dirty && ConversationContext.matches(inConversation, history, factsInPrompt, facts) &&
             toolsInConversation == toolNames
         if (live != null && inSync && inConversation.size < REBUILD_AT) return live
 
@@ -187,7 +197,9 @@ class LocalGemmaBrain(private val context: Context) : Brain {
         )
         val conv = try {
             engine.createConversation(config(toolNames.isNotEmpty()))
-        } catch (t: Throwable) {
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (t: Exception) {
             if (toolNames.isEmpty()) throw t
             Log.w(TAG, "tool declarations rejected; continuing without function calling", t)
             toolsSupported = false
@@ -195,7 +207,7 @@ class LocalGemmaBrain(private val context: Context) : Brain {
         }
         toolsInConversation = if (toolsSupported) toolNames else emptyList()
         Log.i(TAG, "new conversation with ${inConversation.size} past turns, ${facts.size} facts")
-        factsInPrompt = facts
+        factsInPrompt = facts.toList()
         conversation = conv
         dirty = false
         return conv

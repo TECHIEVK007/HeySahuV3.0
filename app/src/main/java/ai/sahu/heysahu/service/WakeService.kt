@@ -33,6 +33,7 @@ class WakeService : Service() {
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        active = this
         when (intent?.action) {
             ACTION_STOP -> {
                 stopSelf()
@@ -92,6 +93,7 @@ class WakeService : Service() {
     }
 
     override fun onDestroy() {
+        if (active === this) active = null
         pipeline?.stop()
         pipeline = null
         SahuBus.wakeRunning.value = false
@@ -133,6 +135,16 @@ class WakeService : Service() {
     }
 
     companion object {
+        private var active: WakeService? = null
+
+        /** Main thread: stop generation before data or model files are removed. */
+        fun stopActive(context: Context) {
+            active?.pipeline?.stop()
+            active?.pipeline = null
+            active = null
+            context.stopService(Intent(context, WakeService::class.java))
+        }
+
         private const val TAG = "SahuWake"
         private const val CHANNEL_ID = "wake"
         private const val NOTIFICATION_ID = 1
