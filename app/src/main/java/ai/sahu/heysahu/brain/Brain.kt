@@ -61,6 +61,15 @@ object Brains {
         brain ?: create(context.applicationContext).also { brain = it }
     }
 
+    var onInvalidate: (() -> Unit)? = null
+
+    fun invalidateContext() {
+        onInvalidate?.invoke()
+        history.clear()
+        brain?.cancel()
+        brain?.unload()
+    }
+
     fun preload(context: Context) {
         try {
             get(context).preload()

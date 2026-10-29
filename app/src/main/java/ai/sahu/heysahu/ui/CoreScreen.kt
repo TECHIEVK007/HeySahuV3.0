@@ -6,6 +6,7 @@ import ai.sahu.heysahu.brain.BrainHelp
 import ai.sahu.heysahu.core.Mood
 import ai.sahu.heysahu.core.Moods
 import ai.sahu.heysahu.core.SahuPrefs
+import ai.sahu.heysahu.core.TestLog
 import ai.sahu.heysahu.safety.Helpline
 import ai.sahu.heysahu.tools.ConfirmCard
 import ai.sahu.heysahu.voice.Greeter
@@ -392,6 +393,14 @@ private fun DebugMenu(profile: DeviceProfile, lastWake: WakeDetection?, ttsName:
                 }
                 TextButton(onClick = onDebugCycle) {
                     Text("cycle state ▸", color = Cyan, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                }
+                val context = LocalContext.current
+                val scope = rememberCoroutineScope()
+                TextButton(onClick = {
+                    open = false
+                    scope.launch { runCatching { TestLog.share(context) } }
+                }) {
+                    Text("Share test log ▸", color = Cyan, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 }
             }
         }

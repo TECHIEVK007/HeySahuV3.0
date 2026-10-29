@@ -195,6 +195,11 @@ class SherpaTts(
             while (alive) playOne(queue.take())
         } catch (_: InterruptedException) {
             // shutdown
+        } catch (e: Exception) {
+            load = Load.FAILED
+            Log.e(TAG, "Voice playback failed", e)
+            val cb = callbacks
+            main.post { cb?.onEnd?.invoke("Voice output failed; the next reply uses the system voice") }
         } finally {
             track?.release()
         }

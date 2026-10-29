@@ -21,6 +21,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.material3.RadioButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,13 +88,13 @@ import java.util.Locale
 
 @Composable
 internal fun SwitchRow(title: String, subtitle: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)) {
         Column(Modifier.weight(1f)) {
             Text(title, color = if (enabled) TextPrimary else TextDim, fontSize = 15.sp)
             Text(subtitle, color = TextDim, fontSize = 12.sp)
         }
         Switch(
-            checked = checked, onCheckedChange = onChange, enabled = enabled,
+            checked = checked, onCheckedChange = null, enabled = enabled,
             colors = SwitchDefaults.colors(checkedTrackColor = Cyan, checkedThumbColor = Bg),
         )
     }
@@ -101,25 +107,14 @@ internal fun VoiceSection() {
     val prefs = remember { SahuPrefs.get(context) }
     val p by prefs.state.collectAsState()
     val ttsName by SahuBus.ttsName.collectAsState()
+    val revision by ModelManager.revision.collectAsState()
     Section("Voice") {
-        val kokoro = remember { ModelManager.isInstalled(context, ModelCatalog.KOKORO) }
-        val piper = remember { ModelManager.isInstalled(context, ModelCatalog.PIPER) }
+        val kokoro = remember(revision) { ModelManager.isInstalled(context, ModelCatalog.KOKORO) }
+        val piper = remember(revision) { ModelManager.isInstalled(context, ModelCatalog.PIPER) }
         val engines = listOf(VoiceEngine.AUTO to "Auto", VoiceEngine.KOKORO to "Kokoro", VoiceEngine.PIPER to "Piper", VoiceEngine.SYSTEM to "System")
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            engines.forEachIndexed { i, (e, label) ->
-                SegmentedButton(
-                    selected = p.voiceEngine == e,
-                    onClick = {
-                        prefs.setVoiceEngine(e)
-                        VoiceModels.resetTts() // applies from the next reply
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(i, engines.size),
-                    colors = SegmentedButtonDefaults.colors(
-                        activeContainerColor = Cyan.copy(alpha = 0.18f), activeContentColor = TextPrimary, activeBorderColor = Cyan,
-                        inactiveContainerColor = CardBg, inactiveContentColor = TextSecondary, inactiveBorderColor = CardOutline,
-                    ),
-                ) { Text(label, fontSize = 13.sp) }
-            }
+        ChoiceList(engines, p.voiceEngine) { e ->
+            prefs.setVoiceEngine(e)
+            VoiceModels.resetTts()
         }
         Text(
             "Installed: ${listOfNotNull("Kokoro".takeIf { kokoro }, "Piper".takeIf { piper }).ifEmpty { listOf("none (using the system voice)") }.joinToString(", ")}" +
@@ -145,6 +140,7 @@ internal fun VoiceSection() {
         Text("Speed: ${"%.1f".format(Locale.US, speed)}×", color = TextSecondary, fontSize = 13.sp)
         Slider(
             value = speed, onValueChange = { speed = it }, onValueChangeFinished = { prefs.setSpeechSpeed(speed) },
+            modifier = Modifier.semantics { contentDescription = "Voice speed" },
             valueRange = 0.7f..1.4f, steps = 6, colors = SliderDefaults.colors(thumbColor = Cyan, activeTrackColor = Cyan),
         )
     }
@@ -166,6 +162,7 @@ internal fun WakeSection() {
         var s by remember { mutableFloatStateOf(p.wakeSensitivity) }
         Text("Sensitivity", color = TextSecondary, fontSize = 13.sp)
         Slider(
+            modifier = Modifier.semantics { contentDescription = "Wake word sensitivity" },
             value = s, onValueChange = { s = it }, onValueChangeFinished = { prefs.setWakeSensitivity(s) },
             colors = SliderDefaults.colors(thumbColor = Cyan, activeTrackColor = Cyan),
         )
@@ -199,8 +196,10 @@ internal fun ModelRow(e: ModelCatalog.Entry) {
     val scope = rememberCoroutineScope()
     val work by remember(e.id) { ModelManager.work(context, e) }.collectAsState(initial = null)
     var refresh by remember { mutableStateOf(0) }
-    val installed by produceState(false, work?.state, refresh) { value = withContext(Dispatchers.IO) { ModelManager.isInstalled(context, e) } }
+    val revision by ModelManager.revision.collectAsState()
+    val installed by produceState(false, work?.state, refresh, revision) { value = withContext(Dispatchers.IO) { ModelManager.isInstalled(context, e) } }
     val size by produceState(0L, installed) { value = if (installed) withContext(Dispatchers.IO) { ModelManager.sizeOnDisk(context, e) } else 0L }
+    val partial by produceState(0L, work?.state, refresh, revision) { value = withContext(Dispatchers.IO) { java.io.File(ModelManager.dir(context), "${e.id}.part").length() } }
     var confirmDelete by remember { mutableStateOf(false) }
     val configured = ModelCatalog.isConfigured(e)
 
@@ -237,6 +236,9 @@ internal fun ModelRow(e: ModelCatalog.Entry) {
             }
         }
     }
+    if (!installed && partial > 0 && work?.state?.isFinished != false) {
+        TextButton(onClick = { scope.launch { ModelManager.delete(context, e); refresh++ } }) { Text("Delete partial download (${gb(partial)})", color = Red) }
+    }
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false }, containerColor = CardBg,
@@ -260,10 +262,11 @@ internal fun PrivacyActions(onAllDeleted: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) scope.launch {
-            val ok = runCatching {
+            val ok = try {
                 val json = MemoryStore.get(context).exportJson()
                 withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri)!!.use { it.write(json.toByteArray()) } }
-            }.isSuccess
+                true
+            } catch (c: kotlinx.coroutines.CancellationException) { throw c } catch (_: Exception) { false }
             SahuBus.notice.value = if (ok) "Memories exported" else "Export failed"
         }
     }
@@ -371,4 +374,19 @@ internal fun gb(bytes: Long): String = when {
     bytes >= 1_000_000_000 -> "%.1f GB".format(Locale.US, bytes / 1e9)
     bytes >= 1_000_000 -> "%.0f MB".format(Locale.US, bytes / 1e6)
     else -> "%.0f KB".format(Locale.US, bytes / 1e3)
+}
+
+/** Wrapping labels and full-width 48dp targets remain usable at large system font sizes. */
+@Composable
+internal fun <T> ChoiceList(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+    Column {
+        options.forEach { (value, label) ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .selectable(selected == value, role = Role.RadioButton, onClick = { onSelect(value) }),
+                verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = selected == value, onClick = null)
+                Text(label, color = TextPrimary, modifier = Modifier.weight(1f).padding(start = 8.dp))
+            }
+        }
+    }
 }

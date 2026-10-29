@@ -34,6 +34,22 @@ class ModelFilesTest {
         assertTrue(ModelFiles.hasSpace(need - 50_000_000, e, alreadyDownloaded = 50_000_000)) // resuming needs less
     }
 
+    @Test fun markerAloneDoesNotCountAsUsableVoiceInstallation() {
+        val root = tmp.newFolder("models")
+        val folder = java.io.File(root, ModelCatalog.KOKORO.target).apply { mkdirs() }
+        java.io.File(folder, "model.int8.onnx").writeText("model")
+        assertFalse(ModelFiles.valid(root, ModelCatalog.KOKORO))
+        listOf("voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-zh.txt", "espeak-ng-data/en_dict").forEach {
+            java.io.File(folder, it).apply { parentFile?.mkdirs(); writeText("data") }
+        }
+        assertTrue(ModelFiles.valid(root, ModelCatalog.KOKORO))
+    }
+    @Test fun emptyOrPartialBrainIsNotInstalled() {
+        val root = tmp.newFolder("brain")
+        java.io.File(root, ModelCatalog.GEMMA.target).writeText("partial")
+        assertFalse(ModelFiles.valid(root, ModelCatalog.GEMMA))
+    }
+
     @Test fun placeholdersAreNeverDownloaded() {
         ModelCatalog.ALL.forEach { assertFalse(it.id, ModelCatalog.isConfigured(it)) }
         val ok = ModelCatalog.GEMMA.copy(url = "https://host.example/g.litertlm", sha256 = "a".repeat(64))

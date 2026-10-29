@@ -1,5 +1,6 @@
 package ai.sahu.heysahu.ui
 
+import ai.sahu.heysahu.BuildConfig
 import ai.sahu.heysahu.brain.BrainMode
 import ai.sahu.heysahu.brain.CloudProvider
 import ai.sahu.heysahu.brain.CloudSettings
@@ -87,36 +88,18 @@ fun SettingsScreen(onClose: () -> Unit) {
                     color = TextSecondary, fontSize = 13.sp,
                 )
                 val modes = listOf(BrainMode.ON_DEVICE to "On device", BrainMode.AUTO to "Auto", BrainMode.CLOUD_ONLY to "Cloud only")
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    modes.forEachIndexed { i, (mode, label) ->
-                        SegmentedButton(
-                            selected = prefs.mode == mode,
-                            onClick = { settings.setMode(mode) },
-                            shape = SegmentedButtonDefaults.itemShape(i, modes.size),
-                            colors = segmentColors(),
-                        ) { Text(label, fontSize = 13.sp) }
-                    }
-                }
+                ChoiceList(modes, prefs.mode, settings::setMode)
                 Text(
                     when (prefs.mode) {
                         BrainMode.ON_DEVICE -> "Only Gemma on this phone. Nothing is sent anywhere."
-                        BrainMode.AUTO -> "Gemma on this phone, unless you pick a default cloud brain below and you're online."
+                        BrainMode.AUTO -> "Uses an installed offline brain or your default cloud brain. If no offline model is usable, uses a configured cloud provider when online."
                         BrainMode.CLOUD_ONLY -> "Your cloud brain when online; Gemma if the cloud fails and this phone can run it."
                     },
                     color = TextDim, fontSize = 12.sp,
                 )
                 Text("Default cloud brain", color = TextSecondary, fontSize = 13.sp)
                 val defaults = listOf(null to "None", CloudProvider.OPENROUTER to "OpenRouter", CloudProvider.SAHU_CLOUD to "Sahu Cloud")
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    defaults.forEachIndexed { i, (p, label) ->
-                        SegmentedButton(
-                            selected = prefs.cloudDefault == p,
-                            onClick = { settings.setCloudDefault(p) },
-                            shape = SegmentedButtonDefaults.itemShape(i, defaults.size),
-                            colors = segmentColors(),
-                        ) { Text(label, fontSize = 13.sp) }
-                    }
-                }
+                ChoiceList(defaults, prefs.cloudDefault, settings::setCloudDefault)
             }
 
             Section("OpenRouter") {

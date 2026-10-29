@@ -86,20 +86,21 @@ fun OnboardingScreen(onDone: () -> Unit) {
     var keepWake by rememberSaveable { mutableStateOf(false) }
 
     fun finish() {
-        SahuBus.wakeDemo.value = false
-        SahuPrefs.get(context).setOnboardingDone(true)
-        onDone()
+        scope.launch {
+            if (rememberName && name.isNotBlank()) {
+                val fact = "your name is ${name.trim()}"
+                val store = MemoryStore.get(context)
+                if (store.search(name, 5).none { it.text.equals(fact, ignoreCase = true) }) {
+                    store.remember(fact, FactSource.USER_ASKED)
+                }
+            }
+            SahuBus.wakeDemo.value = false
+            SahuPrefs.get(context).setOnboardingDone(true)
+            onDone()
+        }
     }
 
     fun next() {
-        if (step == 1 && rememberName && name.isNotBlank()) {
-            // Saved only with consent, addressed to the user like every other fact.
-            val fact = "your name is ${name.trim()}"
-            scope.launch {
-                val store = MemoryStore.get(context)
-                if (store.search(name, 5).none { it.text.equals(fact, ignoreCase = true) }) store.remember(fact, FactSource.USER_ASKED)
-            }
-        }
         if (step == STEPS - 1) finish() else step++
     }
 
@@ -242,10 +243,18 @@ private fun WakeDemoStep(keepOn: Boolean, onKeepOn: (Boolean) -> Unit) {
     val startedAt = remember { System.currentTimeMillis() }
     val heard = lastWake?.takeIf { it.timeMillis >= startedAt }
     val keepOnState = rememberUpdatedKeep(keepOn)
+    val wasOn = remember { SahuBus.wakeRunning.value }
 
     if (micOk) {
+        LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+            SahuBus.wakeDemo.value = false
+            if (!wasOn && !keepOnState.value) WakeService.setWake(context, false)
+        }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            SahuBus.wakeDemo.value = true
+            if (!SahuBus.wakeRunning.value) WakeService.setWake(context, true)
+        }
         DisposableEffect(Unit) {
-            val wasOn = SahuBus.wakeRunning.value
             SahuBus.wakeDemo.value = true
             if (!wasOn) WakeService.setWake(context, true)
             onDispose {

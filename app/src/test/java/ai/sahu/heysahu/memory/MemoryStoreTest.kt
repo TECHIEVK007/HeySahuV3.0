@@ -66,6 +66,20 @@ class MemoryStoreTest {
         assertTrue(store.search("bruno").isEmpty())
     }
 
+    @Test fun editingAndForgettingClearRetainedChatContext() = runBlocking {
+        val fact = store.remember("your name is Priya", FactSource.USER_ASKED)
+        fun seed() { ai.sahu.heysahu.brain.Brains.history += ai.sahu.heysahu.brain.Turn("name?", "Priya") }
+        seed()
+        store.update(fact.copy(text = "your name is Asha"))
+        assertTrue(ai.sahu.heysahu.brain.Brains.history.isEmpty())
+        seed()
+        store.delete(fact)
+        assertTrue(ai.sahu.heysahu.brain.Brains.history.isEmpty())
+        seed()
+        store.forgetEverything()
+        assertTrue(ai.sahu.heysahu.brain.Brains.history.isEmpty())
+    }
+
     @Test fun turnsAreLoggedInOrder() = runBlocking {
         store.saveTurn("hi", "hello!")
         store.saveTurn("how are you", "great, thanks")

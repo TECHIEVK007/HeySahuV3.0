@@ -90,6 +90,7 @@ class VoicePipeline(
     /** Guards turn + mode changes together, so a cancel can't race the audio thread into a dead turn. */
     private val modeLock = Any()
     private var turnJob: Job? = null
+    private var handlingMemory = false
     private var worker: Thread? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val speaker = VoiceModels.tts(context) // process-wide; stopped, never shut down, per pipeline
@@ -136,11 +137,14 @@ class VoicePipeline(
     fun start() {
         if (running) return
         running = true
+        Brains.onInvalidate = { if (!handlingMemory) cancelTurn() }
         thread(name = "sahu-brain-preload") { Brains.preload(context) }
         worker = thread(name = "sahu-voice") {
             try {
                 loop()
-            } catch (t: Throwable) { // includes native-library / model load errors: never crash the app
+            } catch (t: Throwable) { // Recoverable Java/JNI load failures; native signals cannot be caught.
+                if (t is CancellationException) throw t
+                if (t !is Exception && t !is LinkageError) throw t
                 Log.e(TAG, "voice pipeline failed", t)
                 val friendly = if (t is IllegalStateException && t.message?.startsWith("Mic") == true) t.message!! else "Voice engine couldn't start"
                 if (running) scope.launch { onFatal(friendly) }
@@ -154,6 +158,9 @@ class VoicePipeline(
     /** Main thread. The audio thread notices within one read (~96 ms) and releases the mic itself. */
     fun stop() {
         running = false
+        Brains.onInvalidate = null
+        memory.clearPending()
+        actions.clearPending(ui)
         turn.incrementAndGet()
         turnJob?.cancel()
         Brains.get(context).cancel()
@@ -322,7 +329,11 @@ class VoicePipeline(
                 // Answers to Sahu's questions, memory commands and rule-matched actions never reach the LLM.
                 actions.answerPending(text, ui)?.let { return@launch finishAction(text, it) }
                 SahuBus.replySource.value = ReplySource.ON_DEVICE.label // until the brain router picks a source
-                memory.handle(text)?.let { r ->
+                val memoryReply = try {
+                    handlingMemory = true
+                    memory.handle(text)
+                } finally { handlingMemory = false }
+                memoryReply?.let { r ->
                     val said = speak(flowOf(r.speech))
                     store.saveTurn(text, said.text)
                     if (finishSpeaking(said)) afterReply(question = r.listenForAnswer)
@@ -370,6 +381,9 @@ class VoicePipeline(
                 speaker.stop()
                 e.help?.let { SahuBus.brainHelp.value = it }
                 endTurn(notice = e.userMessage)
+            } catch (e: LinkageError) {
+                Log.e(TAG, "Model runtime unavailable", e)
+                endTurn(notice = "Model runtime could not load. Check model setup in Settings.")
             } catch (e: Exception) {
                 Log.e(TAG, "turn failed", e)
                 speaker.stop()

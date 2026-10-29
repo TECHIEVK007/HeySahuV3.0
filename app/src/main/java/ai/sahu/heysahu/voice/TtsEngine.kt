@@ -51,8 +51,8 @@ class TtsRouter(context: Context) : TtsEngine {
         .build()
     private var onEnd: ((String?) -> Unit)? = null
     private val sherpa: SherpaTts? = run {
-        val dir = context.getExternalFilesDir("models")
-        val model = pickModel(DeviceProfile.read(context).tier, prefs.state.value.voiceEngine) { File(dir, it.dir).isDirectory }
+        val dir = ai.sahu.heysahu.models.ModelManager.dir(context)
+        val model = pickModel(DeviceProfile.read(context).tier, prefs.state.value.voiceEngine) { model -> ai.sahu.heysahu.models.ModelCatalog.ALL.firstOrNull { it.target == model.dir }?.let { ai.sahu.heysahu.models.ModelManager.isInstalled(context, it) } == true }
         if (model == null) {
             Log.i("SahuVoice", "no sherpa voice in $dir; using Android TTS")
             null

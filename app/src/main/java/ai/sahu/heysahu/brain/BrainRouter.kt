@@ -24,6 +24,8 @@ class BrainRouter(
 ) : Brain {
     private val settings = CloudSettings.get(context)
     @Volatile private var cloud: Brain? = null
+    @Volatile private var localFailed = false
+    private var modelRevision = ai.sahu.heysahu.models.ModelManager.revision.value
 
     sealed interface Decision {
         data object Local : Decision
@@ -33,12 +35,24 @@ class BrainRouter(
     }
 
     override suspend fun reply(history: List<Turn>, userText: String, facts: List<String>, tools: List<ToolSpec>): Flow<BrainOut> {
+        val revision = ai.sahu.heysahu.models.ModelManager.revision.value
+        if (revision != modelRevision) { localFailed = false; modelRevision = revision }
         val prefs = settings.state.value
         val configured = CloudProvider.entries.filter { settings.config(it) != null }
-        return when (val d = decide(tier, prefs.mode, prefs.cloudDefault, configured, isOnline())) {
+        return when (val d = decide(tier, prefs.mode, prefs.cloudDefault, configured, isOnline(), !localFailed && local != null && ai.sahu.heysahu.models.ModelManager.isInstalled(context, ai.sahu.heysahu.models.ModelCatalog.GEMMA))) {
             Decision.Local -> {
                 SahuBus.replySource.value = ReplySource.ON_DEVICE.label
-                local!!.reply(history, userText, facts, tools)
+                flow {
+                    try {
+                        emitAll(local!!.reply(history, userText, facts, tools))
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        if (t !is Exception && t !is LinkageError) throw t
+                        localFailed = true
+                        throw BrainException("Offline brain could not load. Check the model in Settings > Storage, or configure a cloud brain in Auto mode.", cause = t)
+                    }
+                }
             }
             is Decision.Unavailable -> {
                 SahuBus.replySource.value = ReplySource.ON_DEVICE.label
@@ -62,19 +76,43 @@ class BrainRouter(
     }
 
     /** Fact extraction etc. stay on device (Gemma only); not offered to the cloud. */
-    override suspend fun complete(system: String, prompt: String): String? = local?.complete(system, prompt)
+    override suspend fun complete(system: String, prompt: String): String? {
+        if (localFailed || !ai.sahu.heysahu.models.ModelManager.isInstalled(context, ai.sahu.heysahu.models.ModelCatalog.GEMMA)) return null
+        return try {
+            local?.complete(system, prompt)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            if (t !is Exception && t !is LinkageError) throw t
+            localFailed = true
+            SahuBus.notice.value = "Offline model unavailable. Check Storage or configure a cloud brain."
+            Log.w(TAG, "Optional local operation unavailable", t)
+            null
+        }
+    }
 
     override fun cancel() {
         local?.cancel()
         cloud?.cancel()
+        cloud = null
     }
 
     override fun preload() {
-        local?.preload()
+        if (!ai.sahu.heysahu.models.ModelManager.isInstalled(context, ai.sahu.heysahu.models.ModelCatalog.GEMMA)) return
+        try {
+            local?.preload()
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            if (t !is Exception && t !is LinkageError) throw t
+            localFailed = true
+            Log.w(TAG, "Offline preload unavailable", t)
+        }
     }
 
     override fun unload() {
         local?.unload()
+        localFailed = false
     }
 
     private fun isOnline(): Boolean {
@@ -115,8 +153,8 @@ class BrainRouter(
          * FULL_LOCAL: On device → Gemma; Auto → cloud only if a cloud default is picked; Cloud only → cloud.
          * Both fall back to Gemma when the cloud isn't reachable. Other tiers: cloud when possible, else a spoken note.
          */
-        fun decide(tier: BrainTier, mode: BrainMode, cloudDefault: CloudProvider?, configured: List<CloudProvider>, online: Boolean): Decision {
-            val hasLocal = tier == BrainTier.FULL_LOCAL
+        fun decide(tier: BrainTier, mode: BrainMode, cloudDefault: CloudProvider?, configured: List<CloudProvider>, online: Boolean, localInstalled: Boolean = true): Decision {
+            val hasLocal = tier == BrainTier.FULL_LOCAL && localInstalled
             val pick = cloudDefault?.takeIf { it in configured }
             if (hasLocal) {
                 return when (mode) {
@@ -128,7 +166,7 @@ class BrainRouter(
                     }
                 }
             }
-            if (mode == BrainMode.ON_DEVICE) return Decision.Unavailable(NO_LOCAL_SPEECH)
+            if (mode == BrainMode.ON_DEVICE) return Decision.Unavailable(if (tier == BrainTier.FULL_LOCAL) "Install the offline brain in Settings > Storage, or switch Brain mode to Auto and configure a cloud provider." else NO_LOCAL_SPEECH)
             val p = pick ?: configured.firstOrNull() ?: return Decision.Unavailable(NOT_SET_UP_SPEECH)
             return if (online) Decision.Cloud(p, fallbackToLocal = false) else Decision.Unavailable(OFFLINE_SPEECH)
         }
