@@ -1,5 +1,6 @@
 package ai.sahu.heysahu.brain
 
+import ai.sahu.heysahu.BuildConfig
 import android.os.SystemClock
 import ai.sahu.heysahu.core.SahuLog as Log
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,10 @@ class OpenAiCompatibleBrain(
             setRequestProperty("Accept", "text/event-stream")
             setRequestProperty("Authorization", "Bearer " + config.apiKey)
             if (config.provider == CloudProvider.OPENROUTER) setRequestProperty("X-Title", "HeySahu")
+            // App key only to the built-in server, never to a user's own URL.
+            if (config.provider == CloudProvider.SAHU_CLOUD && BuildConfig.SAHU_CLOUD_APP_KEY.isNotBlank() &&
+                config.baseUrl == BuildConfig.SAHU_CLOUD_URL.trim().trimEnd('/')
+            ) setRequestProperty("X-Sahu-App", BuildConfig.SAHU_CLOUD_APP_KEY)
         }
         connection = conn
         try {
@@ -83,7 +88,7 @@ class OpenAiCompatibleBrain(
         401, 403 -> "Cloud key was rejected"
         402 -> "Cloud model isn't free"
         404 -> "Cloud model not found"
-        429 -> "Cloud brain is busy"
+        429 -> "Cloud brain is busy or today's limit is reached"
         else -> "Cloud brain error ($code)"
     }
 

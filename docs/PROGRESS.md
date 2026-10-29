@@ -20,6 +20,7 @@
 | 11 | Complete; device review pending | `704b5e1`, `6a6bb49`, `d3df646`; merged `ca62e95` | Onboarding, settings, model manager, accessibility and context/routing fixes |
 | 12 | Prepared; release blocked | `83d4b81`; merged `7046e30` | R8/signing guards, release privacy, Play drafts and graphics; see below |
 | V2 fix | Done; device acceptance pending | `94fb4f5`; merged `876d107` | Onboarding bugfix pass (see V2 audit below) |
+| Sahu Cloud proxy | Done; not deployed | this commit | Cloudflare Worker in `server/sahu-cloud-worker` (OpenRouter free models, primary + fallback, Durable Object limits per install and global); built in to the app as the default cloud brain via `local.properties` |
 
 Other commits: `86efcac` (git-ignore local model files), plus the 0.9.0-test build commit `dfc8366` (version, "Share test log",
 TESTING.md, this file).
@@ -33,6 +34,10 @@ TESTING.md, this file).
 - adb installations are checked for readable, plausible-size brain files / required nonempty voice assets, but do not
   have a trusted hosting hash. Actual model compatibility and successful JNI initialization require a phone test.
 - Release keystore creation and Play closed testing (12 testers, 14 days) remain pending. No release key was created.
+- Sahu Cloud isn't deployed yet. Follow `server/sahu-cloud-worker/DEPLOY.md`, then add `sahu.cloud.url` and
+  `sahu.cloud.appKey` to `local.properties` and rebuild. Until then, builds have no built-in cloud brain.
+- With Sahu Cloud built in, Auto mode sends chat text to the cloud by default (memories still stay on the phone
+  unless the user opts in). Onboarding, the privacy policy and the Play data-safety draft must say so before release.
 - Unsupported/unknown countries now use the generic local-emergency/trusted-person guidance and helpline directory,
   rather than an India number. The existing India entry is preserved.
 

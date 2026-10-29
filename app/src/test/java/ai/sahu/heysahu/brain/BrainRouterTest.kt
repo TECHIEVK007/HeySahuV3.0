@@ -119,4 +119,29 @@ class BrainRouterTest {
         assertFalse(CloudProvider.isValidBaseUrl("http://sahu.example.com/v1")) // cleartext to the internet
         assertFalse(CloudProvider.isValidBaseUrl("ftp://x"))
     }
+
+    @Test fun builtInSahuCloudUsesInstallIdAndServerModel() {
+        val builtIn = "https://sahu-cloud.example.workers.dev/v1/"
+        val c = CloudProvider.sahuCloudConfig("", "", null, builtIn, "install-1")!!
+        assertEquals("https://sahu-cloud.example.workers.dev/v1", c.baseUrl)
+        assertEquals(CloudProvider.BUILT_IN_SAHU_MODEL, c.model)
+        assertEquals("install-1", c.apiKey)
+        // A saved token wins over the install ID.
+        assertEquals("tok", CloudProvider.sahuCloudConfig("", "", "tok", builtIn, "install-1")!!.apiKey)
+    }
+
+    @Test fun ownSahuServerNeedsItsOwnTokenAndModel() {
+        val builtIn = "https://sahu-cloud.example.workers.dev/v1"
+        assertEquals(null, CloudProvider.sahuCloudConfig("https://mine.example/v1", "m", null, builtIn, "install-1")) // install ID never leaks
+        assertEquals(null, CloudProvider.sahuCloudConfig("https://mine.example/v1", "", "t", builtIn, "install-1"))
+        assertEquals("m", CloudProvider.sahuCloudConfig("https://mine.example/v1", "m", "t", builtIn, "install-1")!!.model)
+        assertEquals(null, CloudProvider.sahuCloudConfig("", "", null, "", "install-1")) // no built-in server in this build
+    }
+
+    @Test fun sahuCloudIsTheDefaultOnlyUntilTheUserChooses() {
+        assertEquals(SAHU, CloudProvider.defaultCloud(null, hasBuiltIn = true))
+        assertEquals(null, CloudProvider.defaultCloud(null, hasBuiltIn = false))
+        assertEquals(null, CloudProvider.defaultCloud("NONE", hasBuiltIn = true))
+        assertEquals(OR, CloudProvider.defaultCloud("OPENROUTER", hasBuiltIn = true))
+    }
 }

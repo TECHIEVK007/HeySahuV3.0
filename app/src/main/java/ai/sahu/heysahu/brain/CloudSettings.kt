@@ -1,5 +1,6 @@
 package ai.sahu.heysahu.brain
 
+import ai.sahu.heysahu.BuildConfig
 import android.content.Context
 import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -32,6 +34,29 @@ enum class CloudProvider(val source: ReplySource) {
         /** Sahu Cloud: any https URL (http only for local testing on the same machine). */
         fun isValidBaseUrl(url: String) = Regex("^https://[^\\s/]+(/\\S*)?$").matches(url.trim()) ||
             Regex("^http://(localhost|127\\.0\\.0\\.1|10\\.0\\.2\\.2)(:\\d+)?(/\\S*)?$").matches(url.trim())
+
+        /** The server picks the real model; this name is only sent to the built-in Sahu Cloud. */
+        const val BUILT_IN_SAHU_MODEL = "sahu"
+
+        /**
+         * Sahu Cloud from the user's fields, falling back to the built-in server ([builtInUrl], blank if none):
+         * blank URL/model → built-in; no token → the random [installId], but only for the built-in server.
+         */
+        fun sahuCloudConfig(url: String, model: String, token: String?, builtInUrl: String, installId: String): CloudConfig? {
+            val builtIn = builtInUrl.trim().trimEnd('/')
+            val base = url.ifBlank { builtIn }
+            if (!isValidBaseUrl(base)) return null
+            val isBuiltIn = base == builtIn
+            val m = model.ifBlank { if (isBuiltIn) BUILT_IN_SAHU_MODEL else return null }
+            val key = token ?: installId.takeIf { isBuiltIn } ?: return null
+            return CloudConfig(SAHU_CLOUD, base, m, key)
+        }
+
+        /** The saved default cloud brain; never chosen → the built-in Sahu Cloud when this build has one. */
+        fun defaultCloud(saved: String?, hasBuiltIn: Boolean): CloudProvider? = when (saved) {
+            null -> if (hasBuiltIn) SAHU_CLOUD else null
+            else -> entries.firstOrNull { it.name == saved } // "NONE" → null
+        }
     }
 }
 
@@ -65,7 +90,7 @@ class CloudSettings private constructor(context: Context) {
     val state: StateFlow<CloudPrefs> = _state.asStateFlow()
 
     fun setMode(mode: BrainMode) = save { putString("mode", mode.name) }
-    fun setCloudDefault(p: CloudProvider?) = save { putString("cloud_default", p?.name) }
+    fun setCloudDefault(p: CloudProvider?) = save { putString("cloud_default", p?.name ?: "NONE") }
     fun setOpenRouterModel(id: String) = save { putString("or_model", id.trim()) }
     fun setSahuUrl(url: String) = save { putString("sahu_url", url.trim().trimEnd('/')) }
     fun setSahuModel(m: String) = save { putString("sahu_model", m.trim()) }
@@ -90,15 +115,17 @@ class CloudSettings private constructor(context: Context) {
     /** Ready-to-use config for [provider], or null if it isn't fully set up (or the OpenRouter model isn't free). */
     fun config(provider: CloudProvider): CloudConfig? {
         val p = _state.value
-        val key = secrets.get(secretName(provider)) ?: return null
+        val key = secrets.get(secretName(provider))
         return when (provider) {
             CloudProvider.OPENROUTER -> p.openRouterModel.takeIf(CloudProvider::isFreeOpenRouterModel)
-                ?.let { CloudConfig(provider, CloudProvider.OPENROUTER_BASE_URL, it, key) }
-            CloudProvider.SAHU_CLOUD -> if (CloudProvider.isValidBaseUrl(p.sahuUrl) && p.sahuModel.isNotBlank()) {
-                CloudConfig(provider, p.sahuUrl, p.sahuModel, key)
-            } else null
+                ?.let { CloudConfig(provider, CloudProvider.OPENROUTER_BASE_URL, it, key ?: return null) }
+            CloudProvider.SAHU_CLOUD -> CloudProvider.sahuCloudConfig(p.sahuUrl, p.sahuModel, key, BuildConfig.SAHU_CLOUD_URL, installId())
         }
     }
+
+    /** Random per-install ID; the built-in Sahu Cloud limits requests per ID. Not tied to the device or the user. */
+    private fun installId(): String = prefs.getString("install_id", null)
+        ?: UUID.randomUUID().toString().also { prefs.edit().putString("install_id", it).apply() }
 
     private fun secretName(p: CloudProvider) = if (p == CloudProvider.OPENROUTER) "openrouter_key" else "sahu_token"
 
@@ -109,7 +136,7 @@ class CloudSettings private constructor(context: Context) {
 
     private fun load() = CloudPrefs(
         mode = prefs.getString("mode", null)?.let { runCatching { BrainMode.valueOf(it) }.getOrNull() } ?: BrainMode.AUTO,
-        cloudDefault = prefs.getString("cloud_default", null)?.let { runCatching { CloudProvider.valueOf(it) }.getOrNull() },
+        cloudDefault = CloudProvider.defaultCloud(prefs.getString("cloud_default", null), BuildConfig.SAHU_CLOUD_URL.isNotBlank()),
         openRouterModel = prefs.getString("or_model", "").orEmpty(),
         sahuUrl = prefs.getString("sahu_url", "").orEmpty(),
         sahuModel = prefs.getString("sahu_model", "").orEmpty(),

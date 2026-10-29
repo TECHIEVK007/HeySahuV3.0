@@ -29,3 +29,8 @@ keystore.properties
 
 # Team test builds
 dist/
+
+# Sahu Cloud worker (server/sahu-cloud-worker)
+node_modules/
+.wrangler/
+.dev.vars

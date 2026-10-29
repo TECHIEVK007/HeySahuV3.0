@@ -116,7 +116,11 @@ fun SettingsScreen(onClose: () -> Unit) {
             }
 
             Section("Sahu Cloud") {
-                Text("Your own OpenAI-compatible server.", color = TextDim, fontSize = 12.sp)
+                Text(
+                    if (BuildConfig.SAHU_CLOUD_URL.isNotBlank()) "Built in and free, with a daily limit. Leave these blank to use it, or enter your own OpenAI-compatible server."
+                    else "Your own OpenAI-compatible server.",
+                    color = TextDim, fontSize = 12.sp,
+                )
                 var url by remember { mutableStateOf(prefs.sahuUrl) }
                 Field("Base URL", url, placeholder = "https://example.com/v1",
                     error = if (url.isNotBlank() && !CloudProvider.isValidBaseUrl(url)) "Use an https:// URL" else null) {

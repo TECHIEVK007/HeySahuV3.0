@@ -13,6 +13,9 @@ val requiredSigningKeys = listOf("storeFile", "storePassword", "keyAlias", "keyP
 val missingSigningKeys = requiredSigningKeys.filter { keystoreProps.getProperty(it).isNullOrBlank() }
 val configuredStore = keystoreProps.getProperty("storeFile")?.takeIf { it.isNotBlank() }?.let(rootProject::file)
 val signingReady = keystoreFile.exists() && missingSigningKeys.isEmpty() && configuredStore?.isFile == true
+// Built-in Sahu Cloud (server/sahu-cloud-worker) from local.properties; blank = not built in.
+val localProps = Properties().apply { rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use(::load) }
+fun localProp(name: String) = localProps.getProperty(name, "").replace("\\", "\\\\").replace("\"", "\\\"")
 
 android {
     namespace = "ai.sahu.heysahu"
@@ -26,6 +29,8 @@ android {
         versionName = "1.0.0"
         // One universal APK, no ABI splits.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        buildConfigField("String", "SAHU_CLOUD_URL", "\"${localProp("sahu.cloud.url")}\"")
+        buildConfigField("String", "SAHU_CLOUD_APP_KEY", "\"${localProp("sahu.cloud.appKey")}\"")
     }
 
     signingConfigs {
