@@ -75,7 +75,7 @@ fun MemoryScreen() {
                     TextButton(onClick = { confirmForgetAll = true }) { Text("Forget everything", color = Red, fontSize = 13.sp) }
                 }
             }
-            Text("Stored only on this phone.", color = TextDim, fontSize = 13.sp)
+            Text("Saved on this phone. Cloud sharing is controlled in Settings.", color = TextDim, fontSize = 13.sp)
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 value = query,

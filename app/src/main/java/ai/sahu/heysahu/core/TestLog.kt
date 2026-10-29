@@ -13,13 +13,14 @@ import java.time.format.DateTimeFormatter
 
 /**
  * Debug builds: "dbg › Share test log". Only this app's own log lines for the Sahu tags plus crash reports, and
- * device model / Android version / BrainTier / app version. No audio, no memories, no settings.
+ * device model / Android version / BrainTier / app version. No audio files or settings export. Debug logs can contain transcribed text, model output, tool arguments and memory suggestions; review before sharing.
  */
 object TestLog {
     /** Android only lets an app read its own process's log, so nothing from other apps can end up in here. */
     private val FILTER = listOf("SahuWake:V", "SahuVoice:V", "SahuBrain:V", "AndroidRuntime:E", "*:S")
 
     suspend fun share(context: Context) {
+        if (!BuildConfig.DEBUG) return
         val file = withContext(Dispatchers.IO) { write(context) }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.logs", file)
         val send = Intent(Intent.ACTION_SEND)

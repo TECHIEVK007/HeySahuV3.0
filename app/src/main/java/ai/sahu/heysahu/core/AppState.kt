@@ -4,7 +4,7 @@ import ai.sahu.heysahu.brain.Brains
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
+import ai.sahu.heysahu.core.SahuLog as Log
 import kotlin.concurrent.thread
 
 /** Process-wide app visibility, plus unloading Gemma when the app has been idle in the background. Main thread. */

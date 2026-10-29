@@ -6,7 +6,6 @@ import ai.sahu.heysahu.brain.BrainHelp
 import ai.sahu.heysahu.core.Mood
 import ai.sahu.heysahu.core.Moods
 import ai.sahu.heysahu.core.SahuPrefs
-import ai.sahu.heysahu.core.TestLog
 import ai.sahu.heysahu.safety.Helpline
 import ai.sahu.heysahu.tools.ConfirmCard
 import ai.sahu.heysahu.voice.Greeter
@@ -207,8 +206,6 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
 
 @Composable
 private fun BrainHelpDialog(help: BrainHelp, onDismiss: () -> Unit) {
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CardBg,
@@ -217,21 +214,12 @@ private fun BrainHelpDialog(help: BrainHelp, onDismiss: () -> Unit) {
             SelectionContainer {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(help.body, color = TextSecondary, fontSize = 14.sp)
-                    help.command?.let {
-                        Text(
-                            it, color = Cyan, fontSize = 12.sp, fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Bg).padding(10.dp),
-                        )
-                    }
+                    DebugBrainCommand(help)
                 }
             }
         },
         confirmButton = {
-            help.command?.let { cmd ->
-                TextButton(onClick = {
-                    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("adb command", cmd))) }
-                }) { Text("Copy command", color = Cyan) }
-            }
+            DebugCopyCommand(help)
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("OK", color = TextSecondary) } },
     )
@@ -362,47 +350,9 @@ private fun TopBar(profile: DeviceProfile?, lastWake: WakeDetection?, ttsName: S
             color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.align(Alignment.Center),
         )
-        if (profile != null) DebugMenu(profile, lastWake, ttsName, onDebugCycle, Modifier.align(Alignment.CenterStart))
+        if (BuildConfig.DEBUG && profile != null) DebugMenu(profile, lastWake, ttsName, onDebugCycle, Modifier.align(Alignment.CenterStart))
         IconButton(onClick = onSettings, modifier = Modifier.align(Alignment.CenterEnd)) {
             Icon(Icons.Outlined.Settings, "Settings", tint = TextSecondary, modifier = Modifier.size(22.dp))
-        }
-    }
-}
-
-/** Debug builds only; collapsed so it doesn't cover the design. */
-@Composable
-private fun DebugMenu(profile: DeviceProfile, lastWake: WakeDetection?, ttsName: String, onDebugCycle: () -> Unit, modifier: Modifier) {
-    var open by remember { mutableStateOf(false) }
-    Box(modifier) {
-        TextButton(onClick = { open = true }) {
-            Text("dbg", color = TextDim, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = CardBg) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                listOf(
-                    "${profile.tier}",
-                    "%.1f GB · %s".format(profile.totalRamGb, profile.abi),
-                    "Android ${profile.androidRelease} (${profile.sdkInt})",
-                    "${profile.manufacturer} ${profile.model}",
-                    if (lastWake == null) "wake: —" else "wake: ${lastWake.keyword} · %tT".format(lastWake.timeMillis),
-                    // sherpa-onnx doesn't expose a confidence score; show the threshold that fired instead.
-                    if (lastWake == null) "" else "score n/a · thr ${lastWake.threshold}",
-                    "tts: $ttsName",
-                ).filter { it.isNotEmpty() }.forEach {
-                    Text(it, color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
-                }
-                TextButton(onClick = onDebugCycle) {
-                    Text("cycle state ▸", color = Cyan, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                }
-                val context = LocalContext.current
-                val scope = rememberCoroutineScope()
-                TextButton(onClick = {
-                    open = false
-                    scope.launch { runCatching { TestLog.share(context) } }
-                }) {
-                    Text("Share test log ▸", color = Cyan, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                }
-            }
         }
     }
 }

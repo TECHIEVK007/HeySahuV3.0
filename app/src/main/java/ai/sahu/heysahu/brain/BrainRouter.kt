@@ -5,7 +5,7 @@ import ai.sahu.heysahu.core.SahuBus
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.util.Log
+import ai.sahu.heysahu.core.SahuLog as Log
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow

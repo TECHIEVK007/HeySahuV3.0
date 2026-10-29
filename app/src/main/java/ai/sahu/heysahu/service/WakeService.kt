@@ -19,7 +19,7 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.util.Log
+import ai.sahu.heysahu.core.SahuLog as Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 

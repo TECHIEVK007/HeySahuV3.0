@@ -5,7 +5,7 @@ import ai.sahu.heysahu.core.SahuBus
 import ai.sahu.heysahu.core.SahuState
 import ai.sahu.heysahu.memory.MemoryStore
 import android.content.Context
-import android.util.Log
+import ai.sahu.heysahu.core.SahuLog as Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalTime

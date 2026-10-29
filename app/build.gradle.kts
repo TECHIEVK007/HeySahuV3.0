@@ -9,6 +9,10 @@ plugins {
 // Release signing secrets live in keystore.properties (gitignored), never in this file.
 val keystoreFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply { if (keystoreFile.exists()) keystoreFile.inputStream().use(::load) }
+val requiredSigningKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+val missingSigningKeys = requiredSigningKeys.filter { keystoreProps.getProperty(it).isNullOrBlank() }
+val configuredStore = keystoreProps.getProperty("storeFile")?.takeIf { it.isNotBlank() }?.let(rootProject::file)
+val signingReady = keystoreFile.exists() && missingSigningKeys.isEmpty() && configuredStore?.isFile == true
 
 android {
     namespace = "ai.sahu.heysahu"
@@ -19,13 +23,13 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 1
-        versionName = "0.9.0-test"
+        versionName = "1.0.0"
         // One universal APK, no ABI splits.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
     signingConfigs {
-        if (keystoreFile.exists()) create("release") {
+        if (signingReady) create("release") {
             storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
             storePassword = keystoreProps.getProperty("storePassword")
             keyAlias = keystoreProps.getProperty("keyAlias")
@@ -38,10 +42,14 @@ android {
             applicationIdSuffix = ".dev"
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
         }
     }
+
+    androidResources { noCompress += listOf("onnx", "litertlm", "bin") }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -54,19 +62,17 @@ android {
     }
 }
 
-// Refuse to produce an unsigned release; only release tasks run this, so debug builds don't need a keystore.
+// Fail before release packaging. Never substitute debug signing or generate a key.
 val checkReleaseSigning = tasks.register("checkReleaseSigning") {
-    val missing = !keystoreFile.exists()
-    val path = keystoreFile.path
     doLast {
-        if (missing) throw GradleException(
-            "Release signing: $path is missing, refusing to build an unsigned release.\n" +
-                "1) keytool -genkeypair -v -keystore heysahu-upload.jks -alias heysahu -keyalg RSA -keysize 4096 -validity 10000\n" +
-                "2) Create keystore.properties with storeFile, storePassword, keyAlias, keyPassword (it is gitignored)."
-        )
+        when {
+            !keystoreFile.exists() -> throw GradleException("Release signing blocked: keystore.properties is absent. Supply your existing release signing configuration; no key was created.")
+            missingSigningKeys.isNotEmpty() -> throw GradleException("Release signing blocked: missing properties: ${missingSigningKeys.joinToString()}. Values are not logged.")
+            configuredStore?.isFile != true -> throw GradleException("Release signing blocked: configured keystore file is missing or unreadable. No credentials are logged.")
+        }
     }
 }
-tasks.matching { it.name == "signReleaseBundle" || it.name == "packageRelease" }
+tasks.matching { it.name in setOf("packageRelease", "signReleaseBundle", "bundleRelease", "assembleRelease") }
     .configureEach { dependsOn(checkReleaseSigning) }
 
 dependencies {
