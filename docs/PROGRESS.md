@@ -6,21 +6,22 @@
 
 | Step | Status | Commit(s) | What it added |
 |---|---|---|---|
-| 1 | Done | `28d41e5` | Project scaffold (Kotlin, Compose, Material3) and the first animated "Sahu Core" UI |
-| 1b | Done | `951b268` | Home screen redesign to match the mockup: robot with drawn face, cards, mic, bottom nav |
-| 2 | Done | `7b6978a`, `630818b` | compileSdk/targetSdk 36, AGP 9.5 / Gradle 9.8.2 / Kotlin 2.4.21, release signing via keystore.properties |
-| 3 | Done | `0d831bf` | Offline wake words "Hey Sahu" / "Sahana" (sherpa-onnx keyword spotting, microphone foreground service) |
-| 4 | Done | `88fcca2`, `2dea2f1` | Offline speech recognition + VAD, tap-to-talk, read-back reply, real mic level on the robot |
-| 5 | Done | `f1634bc` | On-device LLM brain (LiteRT-LM + Gemma 4 E2B), streaming speech, tap to cancel |
-| 6 | Done | `945c798` | Natural offline voices (Kokoro / Piper via sherpa-onnx), Android TTS fallback |
-| 7 | Done | `9459ccd`, `2af15ba` | Consent-based local memory + chat history; app icon, splash and intro (7b) |
-| 8 | Done | `0ff6ffe` | Device actions with LOW / MEDIUM / HIGH risk levels, confirm card, rule parser + function calling |
-| 9 | Done | `00423f6` | Cloud brain tiers (OpenRouter free models, Sahu Cloud), encrypted keys, on-device fallback |
-| 10 | Done | `15511ab` | Companion personality, emotion-aware robot, follow-up listening, "Plan my day", crisis support |
-| 11 | Complete; device review pending | `704b5e1`, `6a6bb49`, `d3df646` | Onboarding, settings, model manager, accessibility and context/routing fixes |
-| 12 | Prepared; release blocked | Separate completion commit on `release/step-12` | R8/signing guards, release privacy, Play drafts and graphics; see below |
+| 1 | Done | `72cb971` | Project scaffold (Kotlin, Compose, Material3) and the first animated "Sahu Core" UI |
+| 1b | Done | `a9bddff` | Home screen redesign to match the mockup: robot with drawn face, cards, mic, bottom nav |
+| 2 | Done | `a56206d`, `ec6a669` | compileSdk/targetSdk 36, AGP 9.5 / Gradle 9.8.2 / Kotlin 2.4.21, release signing via keystore.properties |
+| 3 | Done | `41b6ddf` | Offline wake words "Hey Sahu" / "Sahana" (sherpa-onnx keyword spotting, microphone foreground service) |
+| 4 | Done | `73f4ba6`, `b26d075` (4b) | Offline speech recognition + VAD, tap-to-talk, read-back reply, real mic level on the robot |
+| 5 | Done | `7b9f8c0` | On-device LLM brain (LiteRT-LM + Gemma 4 E2B), streaming speech, tap to cancel |
+| 6 | Done | `154edbb` | Natural offline voices (Kokoro / Piper via sherpa-onnx), Android TTS fallback |
+| 7 | Done | `bd1caf1`, `927de4e` (7b) | Consent-based local memory + chat history; app icon, splash and intro (7b) |
+| 8 | Done | `719f1ec` | Device actions with LOW / MEDIUM / HIGH risk levels, confirm card, rule parser + function calling |
+| 9 | Done | `c807529` | Cloud brain tiers (OpenRouter free models, Sahu Cloud), encrypted keys, on-device fallback |
+| 10 | Done | `4cd16c3` | Companion personality, emotion-aware robot, follow-up listening, "Plan my day", crisis support |
+| 11 | Complete; device review pending | `704b5e1`, `6a6bb49`, `d3df646`; merged `ca62e95` | Onboarding, settings, model manager, accessibility and context/routing fixes |
+| 12 | Prepared; release blocked | `83d4b81`; merged `7046e30` | R8/signing guards, release privacy, Play drafts and graphics; see below |
+| V2 fix | Done; device acceptance pending | `94fb4f5`; merged `876d107` | Onboarding bugfix pass (see V2 audit below) |
 
-Other commits: `37a62d5` (git-ignore local model files), plus the 0.9.0-test build commit (version, "Share test log",
+Other commits: `86efcac` (git-ignore local model files), plus the 0.9.0-test build commit `dfc8366` (version, "Share test log",
 TESTING.md, this file).
 
 ## Known open items
@@ -129,7 +130,7 @@ Step 12 preparation does not establish release readiness.
 
 ## V2 onboarding bugfix audit
 
-Fixed permission refresh, unavailable offline-model messaging, explicit wake-test consent/readiness, setup draft persistence/validation, responsive navigation and the blank You tab on local branch `fix/v2-onboarding`.
+Fixed permission refresh, unavailable offline-model messaging, explicit wake-test consent/readiness, setup draft persistence/validation, responsive navigation and the blank You tab on branch `fix/v2-onboarding`, merged into `main`.
 The bottom-navigation sizing bug was reproduced by a failed visibility assertion before the fix. Existing design and features were retained.
-Final debug build and all 133 tests (24 suites, including 40 new regressions) passed. Physical microphone/wake/OEM acceptance is still pending because no Android device was attached.
-See [onboarding audit](ONBOARDING-AUDIT.md) for coverage, artifact size and renderer/device limitations. No push or production release was performed.
+Final debug build and all 133 tests (24 suites, including 40 new regressions) passed. After merging into `main` (`876d107`), assembleDebug plus a forced rerun of testDebugUnitTest passed with 169 tests in 29 suites, 0 failures/errors/skips; a full-history secret scan found no credential-shaped matches. Physical microphone/wake/OEM acceptance is still pending because no Android device was attached.
+See [onboarding audit](ONBOARDING-AUDIT.md) for coverage, artifact size and renderer/device limitations. `main` was pushed to origin; no production release was performed.
