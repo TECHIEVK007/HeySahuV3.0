@@ -6,6 +6,8 @@ compatibility_date = "2026-10-01"
 [vars]
 MODEL = "google/gemma-4-31b-it:free"
 FALLBACK_MODEL = "nvidia/nemotron-3.5-lightning:free"
+# After MODEL returns 429/503, use only FALLBACK_MODEL for this many minutes.
+MODEL_COOLDOWN_MINUTES = "10"
 # Requests per day, reset at 00:00 UTC.
 DEVICE_DAILY_LIMIT = "15"
 GLOBAL_DAILY_LIMIT = "45"

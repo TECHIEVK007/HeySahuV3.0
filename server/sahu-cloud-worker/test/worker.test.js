@@ -134,6 +134,41 @@ test('an error event in the stream before any text falls back', async () => {
   assert.equal(JSON.parse(logs[0]).error, 'Provider returned error');
 });
 
+for (const status of [429, 503]) {
+  test(`MODEL ${status} → cooldown: FALLBACK_MODEL only until it expires, then MODEL again`, async () => {
+    const realNow = Date.now;
+    let now = Date.UTC(2026, 9, 29, 12, 0, 0);
+    Date.now = () => now;
+    try {
+      env.MODEL_COOLDOWN_MINUTES = '10';
+      env.DEVICE_DAILY_LIMIT = env.GLOBAL_DAILY_LIMIT = '100';
+      const models = () => upstreamCalls.splice(0).map((c) => c.body.model);
+      upstreamStatus['primary/model:free'] = status;
+      await call();
+      assert.deepEqual(models(), ['primary/model:free', 'fallback/model:free']);
+      delete upstreamStatus['primary/model:free']; // recovered, but still cooling down
+      now += 9 * 60_000;
+      const res = await call();
+      assert.equal(res.headers.get('X-Sahu-Model'), 'fallback/model:free');
+      assert.deepEqual(models(), ['fallback/model:free']);
+      now += 60_000; // 10 minutes after the failure
+      assert.equal((await call()).headers.get('X-Sahu-Model'), 'primary/model:free');
+      assert.deepEqual(models(), ['primary/model:free']);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+}
+
+test('MODEL 404 falls back without a cooldown', async () => {
+  upstreamStatus['primary/model:free'] = 404;
+  await call();
+  delete upstreamStatus['primary/model:free'];
+  upstreamCalls.length = 0;
+  await call();
+  assert.deepEqual(upstreamCalls.map((c) => c.body.model), ['primary/model:free']);
+});
+
 test('no fallback for other upstream errors', async () => {
   upstreamStatus['primary/model:free'] = 500;
   assert.equal((await call()).status, 502);

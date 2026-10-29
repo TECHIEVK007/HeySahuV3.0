@@ -10,6 +10,9 @@ your OpenRouter key, which never leaves the Worker.
   app until the first text token: a stream that ends with no text (or reports an error first) counts as a failure,
   so it falls back, or returns 502 `{"error":"empty_reply"}` from the last model. The app then says "My cloud brain
   didn't answer, I'll use my on-device brain." and uses Gemma where it can.
+- **Cooldown:** when `MODEL` returns 429 or 503, the Worker stores a "skip until" time (now +
+  `MODEL_COOLDOWN_MINUTES`, default 10) in the `cooldown` Durable Object. Until then every request goes straight to
+  `FALLBACK_MODEL`, saving the ~1 s failed attempt; afterwards `MODEL` is tried again. 404 doesn't start a cooldown.
 - **Reasoning:** `FALLBACK_MODEL` gets `reasoning: {"enabled": false}`. Nemotron otherwise spends all 300 tokens
   thinking and sends no text (seen live on 29 Oct 2026). If you change the fallback, check it still answers.
 - **Limits:** a Durable Object counts requests per device (`DEVICE_DAILY_LIMIT`, 15) and for everyone together

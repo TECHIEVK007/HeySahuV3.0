@@ -49,9 +49,14 @@ export default {
       }
     }
 
+    // After MODEL returned 429/503, skip it for MODEL_COOLDOWN_MINUTES and go straight to FALLBACK_MODEL.
+    const cooldown = env.LIMITER.get(env.LIMITER.idFromName('cooldown'));
+    const { until } = await (await cooldown.fetch('https://limiter/cooldown')).json();
+    const tried = Date.now() < until ? [env.FALLBACK_MODEL] : models;
+
     // MODEL first; FALLBACK_MODEL only if MODEL is unavailable before any token was sent. Never mid-stream.
-    for (const [i, model] of models.entries()) {
-      const last = i === models.length - 1;
+    for (const [i, model] of tried.entries()) {
+      const last = i === tried.length - 1;
       let upstream;
       try {
         upstream = await fetch(OPENROUTER_URL, {
@@ -91,6 +96,10 @@ export default {
         break;
       }
       log(model, upstream.status, await upstreamError(upstream));
+      if (model === env.MODEL && (upstream.status === 429 || upstream.status === 503)) {
+        const until = Date.now() + num(env.MODEL_COOLDOWN_MINUTES, 10) * 60_000;
+        await cooldown.fetch('https://limiter/cooldown', { method: 'POST', body: JSON.stringify({ until }) });
+      }
       if (!last && FALLBACK_STATUSES.has(upstream.status)) continue;
       if (upstream.status === 429) return dailyLimit(upstream.headers.get('Retry-After'));
       break;
@@ -204,13 +213,23 @@ function dailyLimit(retryAfter) {
   return Response.json({ error: 'daily_limit' }, { status: 429, headers: retryAfter ? { 'Retry-After': String(retryAfter) } : {} });
 }
 
-/** One instance per device (and one "global"): a daily count that resets at 00:00 UTC. */
+/**
+ * One instance per device (and one "global"): a daily count that resets at 00:00 UTC.
+ * The "cooldown" instance instead keeps when MODEL may be tried again (/cooldown: GET reads, POST sets).
+ */
 export class Limiter {
   constructor(state) {
     this.storage = state.storage;
   }
 
   async fetch(request) {
+    if (new URL(request.url).pathname === '/cooldown') {
+      if (request.method === 'POST') {
+        await this.storage.put('until', (await request.json()).until);
+        return Response.json({ ok: true });
+      }
+      return Response.json({ until: (await this.storage.get('until')) || 0 });
+    }
     return Response.json(await take(this.storage, await request.json(), Date.now()));
   }
 }
