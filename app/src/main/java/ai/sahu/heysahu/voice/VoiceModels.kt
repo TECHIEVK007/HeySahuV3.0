@@ -22,4 +22,10 @@ object VoiceModels {
 
     /** Main thread. Kokoro/Piper start loading in the background on first call. */
     fun tts(context: Context): TtsEngine = tts ?: TtsRouter(context.applicationContext).also { tts = it }
+
+    /** Main thread. After a voice model is installed/deleted or the engine setting changes: rebuilt on next use. */
+    fun resetTts() {
+        tts?.shutdown()
+        tts = null
+    }
 }

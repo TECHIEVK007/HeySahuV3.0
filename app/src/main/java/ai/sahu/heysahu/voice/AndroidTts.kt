@@ -10,7 +10,7 @@ import android.util.Log
 import java.util.Locale
 
 /** System TextToSpeech: fallback when no sherpa voice model is installed or it fails. Mouth follows word callbacks. */
-class AndroidTts(context: Context) : TtsEngine {
+class AndroidTts(context: Context, private val speed: () -> Float = { VoiceConfig.TTS_SPEED }) : TtsEngine {
     override val name = "Android TTS"
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var ready: Boolean? = null // null while the engine is still initializing
@@ -57,6 +57,7 @@ class AndroidTts(context: Context) : TtsEngine {
     }
 
     override fun begin(onStart: () -> Unit, onWord: () -> Unit, onLevel: (Float) -> Unit, onEnd: (String?) -> Unit) {
+        if (ready == true) tts.setSpeechRate(speed())
         stop()
         session = Session(++nextSessionId, onStart, onWord, onEnd)
     }

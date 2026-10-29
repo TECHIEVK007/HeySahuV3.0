@@ -62,6 +62,8 @@ fun SettingsScreen(onClose: () -> Unit) {
     val settings = remember { CloudSettings.get(context) }
     val prefs by settings.state.collectAsState()
     val tier = remember { DeviceProfile.read(context).tier }
+    var showLicenses by remember { mutableStateOf(false) }
+    if (showLicenses) return LicensesScreen(onClose = { showLicenses = false })
     BackHandler(onBack = onClose)
 
     Column(
@@ -148,6 +150,9 @@ fun SettingsScreen(onClose: () -> Unit) {
                 }
             }
 
+            VoiceSection()
+            WakeSection()
+
             Section("Conversation") {
                 val followUp by remember { SahuPrefs.get(context) }.followUp.collectAsState()
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -179,7 +184,11 @@ fun SettingsScreen(onClose: () -> Unit) {
                     "Audio never leaves this phone. A cloud brain only receives the text of your request, the recent conversation and Sahu's persona. Keys are encrypted with Android Keystore.",
                     color = TextDim, fontSize = 12.sp,
                 )
+                PrivacyActions(onAllDeleted = onClose)
             }
+
+            StorageSection()
+            AboutSection(onLicenses = { showLicenses = true })
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -193,7 +202,7 @@ private fun segmentColors() = SegmentedButtonDefaults.colors(
 )
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()

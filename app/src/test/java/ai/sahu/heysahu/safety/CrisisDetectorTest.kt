@@ -84,9 +84,16 @@ class CrisisDetectorTest {
         listOf("mg", "dose", "pills", "method", "how to").forEach { assertFalse(it, r.lowercase().contains(it)) }
     }
 
-    @Test fun helplineFallsBackToTheDefaultCountry() {
+    @Test fun indiaGetsTeleManasOthersGetLocalHelpAndADirectory() {
         assertEquals("14416", Helplines.forCountry("in").number)
-        assertEquals("14416", Helplines.forCountry("ZZ").number)
-        assertEquals("14416", Helplines.forCountry(null).number)
+        for (c in listOf("US", "GB", "ZZ", null)) {
+            val h = Helplines.forCountry(c)
+            assertNull(h.number) // never India's number abroad
+            assertEquals("https://findahelpline.com", h.url)
+            val r = CrisisDetector.response(h)
+            assertTrue(r.contains("local emergency number or a trusted person"))
+            assertFalse(r.contains("14416") || r.contains("1 4 4 1 6"))
+            assertTrue(r.trimEnd().endsWith("?"))
+        }
     }
 }

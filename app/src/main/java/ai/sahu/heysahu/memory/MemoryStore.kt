@@ -17,6 +17,10 @@ class MemoryStore(private val dao: MemoryDao, private val now: () -> Long = Syst
     suspend fun update(fact: MemoryFact) = dao.update(fact)
     suspend fun delete(fact: MemoryFact) = dao.delete(fact)
     suspend fun forgetEverything() = dao.deleteAll()
+    suspend fun deleteChats() = dao.deleteAllTurns()
+
+    /** Everything Sahu stores about the user, as JSON (Settings › Privacy › Export). */
+    suspend fun exportJson(): String = MemoryExport.toJson(dao.allFacts(), dao.allTurns(), now())
     suspend fun recent(n: Int) = dao.recent(n)
 
     /** Facts best matching [query]: FTS prefix match on its key words, ranked by how many of them each fact hits. */

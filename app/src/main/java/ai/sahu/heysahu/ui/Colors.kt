@@ -14,8 +14,8 @@ internal val TextPrimary = Color(0xFFF4F6F8)
 internal val TextSecondary = Color(0xFFA3ABB3)
 internal val TextDim = Color(0xFF6F7780)
 
-// Per-state glow colors.
-internal val Teal = Color(0xFF5DCAA5)
+// Per-state glow colors. Idle is cyan-white, like the mockup's floor light.
+internal val IdleGlow = Color(0xFFA8F1FF)
 internal val Blue = Color(0xFF85B7EB)
 internal val Violet = Color(0xFFAFA9EC)
 internal val Coral = Color(0xFFF0997B)
@@ -23,7 +23,7 @@ internal val Red = Color(0xFFE5676A)
 
 internal val SahuState.glowColor: Color
     get() = when (this) {
-        SahuState.Idle -> Teal
+        SahuState.Idle -> IdleGlow
         SahuState.Listening -> Blue
         SahuState.Thinking -> Violet
         is SahuState.Speaking -> Coral

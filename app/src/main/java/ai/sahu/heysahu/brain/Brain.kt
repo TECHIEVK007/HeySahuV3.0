@@ -64,8 +64,8 @@ object Brains {
     fun preload(context: Context) {
         try {
             get(context).preload()
-        } catch (e: Exception) {
-            Log.i("SahuBrain", "preload skipped: ${e.message}")
+        } catch (t: Throwable) { // incl. native load errors; never fatal at startup
+            Log.i("SahuBrain", "preload skipped: ${t.message}")
         }
     }
 

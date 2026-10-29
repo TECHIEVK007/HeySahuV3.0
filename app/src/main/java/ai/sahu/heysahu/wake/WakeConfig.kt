@@ -34,11 +34,12 @@ object WakeConfig {
     }
 
     /** Turns keywords.txt lines ("▁HE Y ▁SA H U @HEY_SAHU") into sherpa's runtime keyword string with per-tag tuning. */
-    fun keywordsWithTuning(fileText: String): String =
+    fun keywordsWithTuning(fileText: String, thresholdOverride: Float? = null): String =
         fileText.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("/") { line ->
             val tokens = line.substringBefore('@').trim()
             val tag = line.substringAfter('@', "").trim()
-            if (tag.isEmpty()) "$tokens :$DEFAULT_BOOST #$DEFAULT_THRESHOLD"
-            else "$tokens :${boost(tag)} #${threshold(tag)} @$tag"
+            val thr = thresholdOverride ?: if (tag.isEmpty()) DEFAULT_THRESHOLD else threshold(tag)
+            if (tag.isEmpty()) "$tokens :$DEFAULT_BOOST #$thr"
+            else "$tokens :${boost(tag)} #$thr @$tag"
         }
 }

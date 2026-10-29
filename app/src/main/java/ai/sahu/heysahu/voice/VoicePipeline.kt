@@ -10,6 +10,7 @@ import ai.sahu.heysahu.core.EmotionRules
 import ai.sahu.heysahu.core.Moods
 import ai.sahu.heysahu.core.PermissionAsk
 import ai.sahu.heysahu.core.SahuPrefs
+import ai.sahu.heysahu.core.WakeSensitivity
 import ai.sahu.heysahu.safety.CrisisDetector
 import ai.sahu.heysahu.safety.Helplines
 import android.telephony.TelephonyManager
@@ -139,9 +140,10 @@ class VoicePipeline(
         worker = thread(name = "sahu-voice") {
             try {
                 loop()
-            } catch (e: Exception) {
-                Log.e(TAG, "voice pipeline failed", e)
-                if (running) scope.launch { onFatal(e.message ?: e.toString()) }
+            } catch (t: Throwable) { // includes native-library / model load errors: never crash the app
+                Log.e(TAG, "voice pipeline failed", t)
+                val friendly = if (t is IllegalStateException && t.message?.startsWith("Mic") == true) t.message!! else "Voice engine couldn't start"
+                if (running) scope.launch { onFatal(friendly) }
             } finally {
                 running = false
                 SahuBus.amplitude.value = 0f
@@ -200,12 +202,19 @@ class VoicePipeline(
                     Mode.WAITING -> {
                         var detection: WakeDetection? = null
                         if (wakeEnabled) {
-                            val w = wake ?: SherpaWakeEngine(context.assets).also { wake = it; Log.i(TAG, "wake model loaded") }
+                            val w = wake ?: SherpaWakeEngine(context.assets, WakeSensitivity.threshold(prefs.state.value.wakeSensitivity))
+                                .also { wake = it; Log.i(TAG, "wake model loaded") }
                             if (resetWake) {
                                 w.reset()
                                 resetWake = false
                             }
                             detection = w.accept(samples)
+                        }
+                        // Onboarding demo: show that "Hey Sahu" was heard, but don't start a conversation.
+                        if (detection != null && SahuBus.wakeDemo.value) {
+                            val d = detection
+                            scope.launch { onWake(d) }
+                            continue
                         }
                         if (detection == null && !talkRequested) continue
                         talkRequested = false

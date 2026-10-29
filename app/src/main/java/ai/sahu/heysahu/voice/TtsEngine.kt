@@ -3,6 +3,8 @@ package ai.sahu.heysahu.voice
 import ai.sahu.heysahu.core.BrainTier
 import ai.sahu.heysahu.core.DeviceProfile
 import ai.sahu.heysahu.core.SahuBus
+import ai.sahu.heysahu.core.SahuPrefs
+import ai.sahu.heysahu.core.VoiceEngine
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -34,7 +36,8 @@ interface TtsEngine {
  * Holds transient audio focus while a reply is in progress so music ducks or pauses.
  */
 class TtsRouter(context: Context) : TtsEngine {
-    private val android = AndroidTts(context)
+    private val prefs = SahuPrefs.get(context)
+    private val android = AndroidTts(context) { prefs.state.value.speechSpeed }
     private val audio = context.getSystemService(AudioManager::class.java)
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
         .setAudioAttributes(
@@ -49,12 +52,12 @@ class TtsRouter(context: Context) : TtsEngine {
     private var onEnd: ((String?) -> Unit)? = null
     private val sherpa: SherpaTts? = run {
         val dir = context.getExternalFilesDir("models")
-        val model = pickModel(DeviceProfile.read(context).tier) { File(dir, it.dir).isDirectory }
+        val model = pickModel(DeviceProfile.read(context).tier, prefs.state.value.voiceEngine) { File(dir, it.dir).isDirectory }
         if (model == null) {
             Log.i("SahuVoice", "no sherpa voice in $dir; using Android TTS")
             null
         } else {
-            SherpaTts(File(dir, model.dir), model)
+            SherpaTts(File(dir, model.dir), model, voice = { prefs.state.value.kokoroVoice }, speed = { prefs.state.value.speechSpeed })
         }
     }
     private var current: TtsEngine = android
@@ -114,8 +117,21 @@ class TtsRouter(context: Context) : TtsEngine {
     companion object {
         private const val TAG = "SahuVoice"
 
-        /** COMMAND_ONLY phones prefer the light Piper voice; everyone else Kokoro. Falls back to whichever is installed. */
-        fun pickModel(tier: BrainTier, installed: (VoiceConfig.TtsModel) -> Boolean): VoiceConfig.TtsModel? {
+        /**
+         * The user's choice if installed; AUTO: COMMAND_ONLY phones prefer the light Piper voice, everyone else Kokoro,
+         * falling back to whichever is installed. SYSTEM (or nothing installed) → null = Android TTS.
+         */
+        fun pickModel(
+            tier: BrainTier,
+            preference: VoiceEngine = VoiceEngine.AUTO,
+            installed: (VoiceConfig.TtsModel) -> Boolean,
+        ): VoiceConfig.TtsModel? {
+            when (preference) {
+                VoiceEngine.SYSTEM -> return null
+                VoiceEngine.KOKORO -> if (installed(VoiceConfig.TtsModel.KOKORO)) return VoiceConfig.TtsModel.KOKORO
+                VoiceEngine.PIPER -> if (installed(VoiceConfig.TtsModel.PIPER_AMY)) return VoiceConfig.TtsModel.PIPER_AMY
+                VoiceEngine.AUTO -> Unit
+            }
             val order = if (tier == BrainTier.COMMAND_ONLY) {
                 listOf(VoiceConfig.TtsModel.PIPER_AMY, VoiceConfig.TtsModel.KOKORO)
             } else {
