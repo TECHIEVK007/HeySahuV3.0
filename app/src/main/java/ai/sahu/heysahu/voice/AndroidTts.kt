@@ -9,12 +9,9 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import java.util.Locale
 
-/**
- * Placeholder voice output via Android TextToSpeech, fed sentence by sentence while the brain is still generating.
- * Use from the main thread: [begin] → [enqueue]… → [finish]; [stop] cancels silently.
- * Callbacks arrive on the main thread and onEnd fires exactly once per session (unless stopped).
- */
-class Speaker(context: Context) {
+/** System TextToSpeech: fallback when no sherpa voice model is installed or it fails. Mouth follows word callbacks. */
+class AndroidTts(context: Context) : TtsEngine {
+    override val name = "Android TTS"
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var ready: Boolean? = null // null while the engine is still initializing
     private val tts: TextToSpeech
@@ -33,6 +30,8 @@ class Speaker(context: Context) {
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
             ready = status == TextToSpeech.SUCCESS && tts.setLanguage(Locale.US) >= TextToSpeech.LANG_AVAILABLE
+            tts.setSpeechRate(VoiceConfig.TTS_SPEED)
+            tts.setPitch(VoiceConfig.TTS_PITCH)
         }
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) = event(utteranceId) { s ->
@@ -57,13 +56,12 @@ class Speaker(context: Context) {
         })
     }
 
-    /** onEnd(null) after the last queued sentence finishes, or onEnd(short message) on failure. onWord fires per word if the engine reports ranges. */
-    fun begin(onStart: () -> Unit, onWord: () -> Unit, onEnd: (String?) -> Unit) {
+    override fun begin(onStart: () -> Unit, onWord: () -> Unit, onLevel: (Float) -> Unit, onEnd: (String?) -> Unit) {
         stop()
         session = Session(++nextSessionId, onStart, onWord, onEnd)
     }
 
-    fun enqueue(text: String) {
+    override fun enqueue(text: String) {
         val s = session ?: return
         when (ready) {
             null -> return end(s, "Voice still starting")
@@ -75,22 +73,20 @@ class Speaker(context: Context) {
         if (tts.speak(text, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) end(s, "Voice output failed") else armWatchdog(s)
     }
 
-    /** No more sentences are coming. */
-    fun finish() {
+    override fun finish() {
         val s = session ?: return
         s.finished = true
         if (s.done == s.queued) end(s, null)
     }
 
-    /** Cancel without calling onEnd. */
-    fun stop() {
+    override fun stop() {
         session?.ended = true
         session = null
         main.removeCallbacksAndMessages(WATCHDOG)
         tts.stop()
     }
 
-    fun shutdown() {
+    override fun shutdown() {
         stop()
         tts.shutdown()
     }

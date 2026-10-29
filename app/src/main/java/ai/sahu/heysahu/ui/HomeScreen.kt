@@ -74,6 +74,7 @@ fun HomeContent(
     wakeRunning: Boolean,
     notice: String?,
     wordPulse: Long,
+    speakLevel: Float?,
     onTalk: () -> Unit,
     onToggleWake: () -> Unit,
 ) {
@@ -88,7 +89,7 @@ fun HomeContent(
         ) {
             // The robot takes whatever height is left, so small screens shrink it rather than clip the controls.
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                SahuRobot(state, level, wordPulse, Modifier.size(min(min(maxWidth * if (wide) 0.7f else 0.74f, maxHeight), if (wide) 460.dp else 380.dp)))
+                SahuRobot(state, level, wordPulse, speakLevel, Modifier.size(min(min(maxWidth * if (wide) 0.7f else 0.74f, maxHeight), if (wide) 460.dp else 380.dp)))
             }
             Text(
                 buildAnnotatedString {

@@ -36,6 +36,10 @@ object SahuBus {
     val wordPulse = MutableStateFlow(0L)
     /** Instructions the user must act on (e.g. push the model file); shown as a dialog until dismissed. */
     val brainHelp = MutableStateFlow<BrainHelp?>(null)
+    /** Level 0..1 of the voice audio being played, when the engine can measure it (sherpa); null otherwise. */
+    val speakLevel = MutableStateFlow<Float?>(null)
+    /** Voice engine used for the last reply, for the debug menu. */
+    val ttsName = MutableStateFlow("—")
 
     fun set(s: SahuState) {
         state.value = s
@@ -56,6 +60,8 @@ class SahuViewModel : ViewModel() {
     val notice: StateFlow<String?> = SahuBus.notice.asStateFlow()
     val wordPulse: StateFlow<Long> = SahuBus.wordPulse.asStateFlow()
     val brainHelp: StateFlow<BrainHelp?> = SahuBus.brainHelp.asStateFlow()
+    val speakLevel: StateFlow<Float?> = SahuBus.speakLevel.asStateFlow()
+    val ttsName: StateFlow<String> = SahuBus.ttsName.asStateFlow()
 
     fun dismissBrainHelp() {
         SahuBus.brainHelp.value = null

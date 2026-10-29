@@ -59,7 +59,7 @@ class VoicePipeline(
     private var turnJob: Job? = null
     private var worker: Thread? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val speaker = Speaker(context)
+    private val speaker = VoiceModels.tts(context) // process-wide; stopped, never shut down, per pipeline
 
     /** True between turns (nothing being heard, thought about or said). */
     val isWaiting get() = mode == Mode.WAITING && !talkRequested
@@ -95,7 +95,8 @@ class VoicePipeline(
         worker?.join(500)
         worker = null
         scope.cancel()
-        speaker.shutdown()
+        speaker.stop()
+        SahuBus.speakLevel.value = null
     }
 
     @SuppressLint("MissingPermission") // WakeService checks RECORD_AUDIO before starting the pipeline.
@@ -216,6 +217,7 @@ class VoicePipeline(
             speaker.begin(
                 onStart = { SahuBus.set(SahuState.Speaking(spoken.toString().trim())) },
                 onWord = { SahuBus.wordPulse.value++ },
+                onLevel = { SahuBus.speakLevel.value = it }, // any thread; StateFlow is thread-safe
                 onEnd = { ttsEnd.complete(it) },
             )
             val say = { sentence: String ->
@@ -274,6 +276,7 @@ class VoicePipeline(
 
     private fun endTurn(notice: String? = null) {
         if (notice != null) SahuBus.notice.value = notice
+        SahuBus.speakLevel.value = null
         SahuBus.set(SahuState.Idle)
         resetWake = true
         synchronized(modeLock) { mode = Mode.WAITING }

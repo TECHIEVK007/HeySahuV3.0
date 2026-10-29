@@ -100,6 +100,8 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
     val lastWake by vm.lastWake.collectAsStateWithLifecycle()
     val notice by vm.notice.collectAsStateWithLifecycle()
     val wordPulse by vm.wordPulse.collectAsStateWithLifecycle()
+    val speakLevel by vm.speakLevel.collectAsStateWithLifecycle()
+    val ttsName by vm.ttsName.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val profile = remember { if (BuildConfig.DEBUG) DeviceProfile.read(context) else null }
     // What to do once the mic permission is granted; non-null shows the permission screen.
@@ -109,7 +111,7 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
 
     MaterialTheme(colorScheme = SahuColors) {
         CoreContent(
-            state, caption, amplitude, profile, wakeRunning, lastWake, notice, wordPulse, tab,
+            state, caption, amplitude, profile, wakeRunning, lastWake, notice, wordPulse, speakLevel, ttsName, tab,
             onTab = { tab = it },
             onTalk = { withMic { WakeService.talk(context) } },
             onToggleWake = {
@@ -233,6 +235,8 @@ fun CoreContent(
     lastWake: WakeDetection?,
     notice: String?,
     wordPulse: Long,
+    speakLevel: Float?,
+    ttsName: String,
     tab: Tab,
     onTab: (Tab) -> Unit,
     onTalk: () -> Unit,
@@ -241,9 +245,9 @@ fun CoreContent(
 ) {
     Column(Modifier.fillMaxSize().background(Bg)) {
         Column(Modifier.weight(1f).statusBarsPadding()) {
-            TopBar(profile, lastWake, onDebugCycle)
+            TopBar(profile, lastWake, ttsName, onDebugCycle)
             when (tab) {
-                Tab.Home -> HomeContent(state, caption, amplitude, wakeRunning, notice, wordPulse, onTalk, onToggleWake)
+                Tab.Home -> HomeContent(state, caption, amplitude, wakeRunning, notice, wordPulse, speakLevel, onTalk, onToggleWake)
                 Tab.Chats -> PlaceholderScreen("Chats")
                 Tab.You -> PlaceholderScreen("You")
             }
@@ -253,7 +257,7 @@ fun CoreContent(
 }
 
 @Composable
-private fun TopBar(profile: DeviceProfile?, lastWake: WakeDetection?, onDebugCycle: () -> Unit) {
+private fun TopBar(profile: DeviceProfile?, lastWake: WakeDetection?, ttsName: String, onDebugCycle: () -> Unit) {
     Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp)) {
         Text(
             buildAnnotatedString {
@@ -263,7 +267,7 @@ private fun TopBar(profile: DeviceProfile?, lastWake: WakeDetection?, onDebugCyc
             color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.align(Alignment.Center),
         )
-        if (profile != null) DebugMenu(profile, lastWake, onDebugCycle, Modifier.align(Alignment.CenterStart))
+        if (profile != null) DebugMenu(profile, lastWake, ttsName, onDebugCycle, Modifier.align(Alignment.CenterStart))
         // Placeholder: no settings screen yet.
         IconButton(onClick = {}, modifier = Modifier.align(Alignment.CenterEnd)) {
             Icon(Icons.Outlined.Settings, "Settings", tint = TextSecondary, modifier = Modifier.size(22.dp))
@@ -273,7 +277,7 @@ private fun TopBar(profile: DeviceProfile?, lastWake: WakeDetection?, onDebugCyc
 
 /** Debug builds only; collapsed so it doesn't cover the design. */
 @Composable
-private fun DebugMenu(profile: DeviceProfile, lastWake: WakeDetection?, onDebugCycle: () -> Unit, modifier: Modifier) {
+private fun DebugMenu(profile: DeviceProfile, lastWake: WakeDetection?, ttsName: String, onDebugCycle: () -> Unit, modifier: Modifier) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         TextButton(onClick = { open = true }) {
@@ -289,6 +293,7 @@ private fun DebugMenu(profile: DeviceProfile, lastWake: WakeDetection?, onDebugC
                     if (lastWake == null) "wake: —" else "wake: ${lastWake.keyword} · %tT".format(lastWake.timeMillis),
                     // sherpa-onnx doesn't expose a confidence score; show the threshold that fired instead.
                     if (lastWake == null) "" else "score n/a · thr ${lastWake.threshold}",
+                    "tts: $ttsName",
                 ).filter { it.isNotEmpty() }.forEach {
                     Text(it, color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
                 }
@@ -364,6 +369,7 @@ private val previewProfile = DeviceProfile(
 private fun HomePreview(state: SahuState, caption: String = "") = MaterialTheme(colorScheme = SahuColors) {
     CoreContent(
         state, caption, 0f, previewProfile, wakeRunning = false, lastWake = null, notice = null, wordPulse = 0L,
+        speakLevel = null, ttsName = "Kokoro af_heart",
         tab = Tab.Home, onTab = {}, onTalk = {}, onToggleWake = {}, onDebugCycle = {},
     )
 }

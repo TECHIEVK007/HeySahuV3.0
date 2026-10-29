@@ -24,6 +24,33 @@ object VoiceConfig {
     const val SAMPLE_RATE = 16_000
     const val CHUNK = VAD_WINDOW * 3 // 96 ms per mic read, a whole number of VAD windows
 
+    // ---- Voice output ----
+    /** Applied to every engine. Sherpa: generation speed; Android TTS: speech rate. */
+    const val TTS_SPEED = 1.0f
+    /** 1.0 = natural. Sherpa voices: AudioTrack pitch shift; Android TTS: setPitch. */
+    const val TTS_PITCH = 1.0f
+    const val TTS_THREADS = 2
+
+    /** Folder (under getExternalFilesDir("models"), next to Gemma) for each sherpa voice model. */
+    enum class TtsModel(val dir: String, val label: String) {
+        KOKORO("kokoro-int8-multi-lang-v1_0", "Kokoro"),
+        PIPER_AMY("vits-piper-en_US-amy-medium-int8", "Piper amy"),
+    }
+
+    /** Kokoro v1.0 voices; the index is the speaker ID (read from the model's metadata). a/b = US/UK English, f/m = female/male. */
+    val KOKORO_VOICES = listOf(
+        "af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river", "af_sarah",
+        "af_sky", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "am_santa",
+        "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis", "ef_dora", "em_alex",
+        "ff_siwis", "hf_alpha", "hf_beta", "hm_omega", "hm_psi", "if_sara", "im_nicola", "jf_alpha", "jf_gongitsune", "jf_nezumi",
+        "jf_tebukuro", "jm_kumo", "pf_dora", "pm_alex", "pm_santa", "zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi", "zm_yunjian",
+        "zm_yunxi", "zm_yunxia", "zm_yunyang", "em_santa",
+    )
+    /** Warm US female, Kokoro's highest-rated English voice. Other warm options: af_bella, af_nicole, bf_emma. */
+    const val KOKORO_VOICE = "af_heart"
+    /** Piper amy has a single speaker. */
+    const val PIPER_SPEAKER = 0
+
     const val ASR_DIR = "asr"
     const val VAD_MODEL = "vad/silero_vad.onnx"
 

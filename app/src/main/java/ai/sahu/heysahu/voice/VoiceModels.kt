@@ -4,9 +4,10 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 
-/** Speech models that live for the whole process, so the first tap doesn't wait for (or lose words to) model loading. */
+/** Speech models (and the voice output) that live for the whole process, so the first tap doesn't wait for (or lose words to) model loading. */
 object VoiceModels {
     @Volatile private var asr: SherpaAsr? = null
+    private var tts: TtsRouter? = null
 
     /** Blocking on first call (~model load); MainActivity calls it from a background thread at startup. */
     fun asr(context: Context): SherpaAsr = asr ?: synchronized(this) {
@@ -18,4 +19,7 @@ object VoiceModels {
             }
         }
     }
+
+    /** Main thread. Kokoro/Piper start loading in the background on first call. */
+    fun tts(context: Context): TtsEngine = tts ?: TtsRouter(context.applicationContext).also { tts = it }
 }
