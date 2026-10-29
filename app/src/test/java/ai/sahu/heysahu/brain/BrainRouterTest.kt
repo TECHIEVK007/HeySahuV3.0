@@ -138,6 +138,15 @@ class BrainRouterTest {
         assertEquals(null, CloudProvider.sahuCloudConfig("", "", null, "", "install-1")) // no built-in server in this build
     }
 
+    @Test fun defaultBrainModeDependsOnTier() {
+        assertEquals(BrainMode.ON_DEVICE, BrainMode.default(BrainTier.FULL_LOCAL))
+        assertEquals(BrainMode.AUTO, BrainMode.default(BrainTier.HYBRID))
+        assertEquals(BrainMode.AUTO, BrainMode.default(BrainTier.COMMAND_ONLY))
+        // FULL_LOCAL on device with Sahu Cloud picked still stays local; HYBRID with it goes to the cloud.
+        assertEquals(Decision.Local, decide(BrainTier.FULL_LOCAL, BrainMode.default(BrainTier.FULL_LOCAL), SAHU))
+        assertEquals(Decision.Cloud(SAHU, fallbackToLocal = false), decide(BrainTier.HYBRID, BrainMode.default(BrainTier.HYBRID), SAHU))
+    }
+
     @Test fun sahuCloudIsTheDefaultOnlyUntilTheUserChooses() {
         assertEquals(SAHU, CloudProvider.defaultCloud(null, hasBuiltIn = true))
         assertEquals(null, CloudProvider.defaultCloud(null, hasBuiltIn = false))

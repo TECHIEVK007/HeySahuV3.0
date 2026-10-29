@@ -36,8 +36,9 @@ TESTING.md, this file).
 - Release keystore creation and Play closed testing (12 testers, 14 days) remain pending. No release key was created.
 - Sahu Cloud isn't deployed yet. Follow `server/sahu-cloud-worker/DEPLOY.md`, then add `sahu.cloud.url` and
   `sahu.cloud.appKey` to `local.properties` and rebuild. Until then, builds have no built-in cloud brain.
-- With Sahu Cloud built in, Auto mode sends chat text to the cloud by default (memories still stay on the phone
-  unless the user opts in). Onboarding, the privacy policy and the Play data-safety draft must say so before release.
+- With Sahu Cloud built in, HYBRID/COMMAND_ONLY phones default to Auto with Sahu Cloud; FULL_LOCAL phones default to
+  On device. Onboarding, the privacy policy and the data-safety draft describe this; the provider retention/training
+  review and the contact email are still open. The 45/day global limit suits a small test group only.
 - Unsupported/unknown countries now use the generic local-emergency/trusted-person guidance and helpline directory,
   rather than an India number. The existing India entry is preserved.
 

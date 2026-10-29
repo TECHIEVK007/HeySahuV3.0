@@ -1,5 +1,6 @@
 package ai.sahu.heysahu.ui
 
+import ai.sahu.heysahu.BuildConfig
 import ai.sahu.heysahu.core.OnboardingDraftStore
 import ai.sahu.heysahu.core.WakeDemoController
 import ai.sahu.heysahu.core.SetupPermissions
@@ -210,7 +211,7 @@ private fun MeetStep() {
     }
     Title("Hi, I'm Sahana — Sahu for short.")
     Body("I'm a voice companion that lives on your phone. I can chat, remember things you ask me to, and help with alarms, timers, calls and your day.")
-    Body("Your voice is processed on this phone. Nothing is sent anywhere unless you set up a cloud brain later, and then only text.")
+    Body("Your voice is processed on this phone. Audio is never sent anywhere; a cloud brain, when used, gets only text.")
 }
 
 @Composable
@@ -303,10 +304,13 @@ internal fun BrainSetupContent(setup: OfflineSetup, onCloudSetup: () -> Unit = {
             Button(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Offline download unavailable") }
             Body("Continue with phone actions, or add a cloud provider in Settings › Brain after setup. You can enable offline Gemma when a supported model becomes available.")
         }
-        OfflineSetup.UNSUPPORTED -> Body("This phone does not meet the requirements for offline Gemma. For chatting, configure OpenRouter or your own Sahu Cloud server in Settings › Brain after setup.")
+        OfflineSetup.UNSUPPORTED -> Body(
+            if (BuildConfig.SAHU_CLOUD_URL.isNotBlank()) "This phone does not meet the requirements for offline Gemma, so chat uses the free Sahu Cloud brain, with a daily limit. You can change it in Settings › Brain."
+            else "This phone does not meet the requirements for offline Gemma. For chatting, configure OpenRouter or your own Sahu Cloud server in Settings › Brain after setup."
+        )
     }
     OutlinedButton(onClick = onCloudSetup, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Set up cloud provider", color = TextPrimary) }
-    Body("Cloud chat is optional and requires your setup. When enabled, conversation text is sent to the provider. Alarms, timers and other phone actions work without a chat model.")
+    Body("When using the cloud brain, your typed/spoken text (not audio) is sent to Sahu Cloud and OpenRouter to get a reply. Alarms, timers and other phone actions work without a chat model.")
 }
 
 @Composable

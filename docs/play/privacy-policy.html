@@ -6,18 +6,27 @@
 <aside><strong>Not yet published.</strong> Before use, the developer must confirm the provider practices described below and replace
 <strong>[CONTACT EMAIL - REQUIRED]</strong>. Intended address: https://sahuai.in/heysahu/privacy.</aside>
 <h2>What HeySahu does</h2><p>HeySahu is an Android voice companion. It listens when you start a voice turn or enable wake-word listening,
-recognizes speech, speaks replies, stores memories with consent, and helps with supported phone actions. Chat requires a usable local model
-or a cloud provider you configure. Brain and natural-voice model downloads are disabled until hosting URLs and verification hashes are supplied.</p>
+recognizes speech, speaks replies, stores memories with consent, and helps with supported phone actions. Chat uses a local model on phones that can run one,
+or a cloud brain: the built-in Sahu Cloud, or a provider you configure. Brain and natural-voice model downloads are disabled until hosting URLs and verification hashes are supplied.</p>
 <h2>Microphone and audio</h2><p>Wake-word detection, speech recognition and voice-activity detection run on your device using bundled sherpa-onnx models.
 HeySahu processes live microphone samples in memory and does not implement audio recording files or send microphone audio to its cloud-brain endpoints.
 Listening uses an Android microphone foreground service. A notification provides a Stop action; you can disable wake listening in Settings.
 Notification permission is optional. Android may still show foreground-service information when notifications are denied.</p>
 <p>Replies use an installed Kokoro/Piper voice when available, otherwise Android TextToSpeech. The selected system TTS engine receives the reply text;
 its network use and privacy practices depend on that engine and your device settings. HeySahu does not guarantee that every system voice works offline.</p>
-<h2>Cloud requests and their limits</h2><p>When routing selects OpenRouter or your configured Sahu Cloud endpoint, HeySahu sends the text of your request,
-recent in-memory conversation history, and the assistant system prompt. If you enable cloud memory sharing, relevant saved facts are added to that prompt.
-An authorization credential is sent to the selected endpoint. The endpoint also receives network metadata such as your IP address.
-OpenRouter can forward the request to the selected model provider. Your own Sahu Cloud server may forward requests depending on how you operate it.</p>
+<h2>Cloud requests and their limits</h2><p>When the cloud brain is used, HeySahu sends the text of your request (typed, or transcribed on your phone from what you said),
+recent in-memory conversation history, and the assistant system prompt. Microphone audio is never sent. If you turn on Share memories with cloud,
+relevant saved facts are added to that prompt; otherwise saved memories are not sent. The receiving server also sees network metadata such as your IP address.</p>
+<p><strong>Built-in Sahu Cloud.</strong> Phones that can run the on-device model start in On device mode and use the cloud only if you switch Brain mode
+to Auto or Cloud only. Phones that can't run it start in Auto with Sahu Cloud. Sahu Cloud is a server operated by the HeySahu developer that forwards
+your request to OpenRouter, which passes it to the provider of the selected free model. To limit each device to a daily number of requests,
+the app sends a random ID created when the app is installed; it is not linked to your name, account, phone number or advertising ID, and a new ID is
+created after Delete all data or reinstalling. Sahu Cloud does not log message text; its logs hold a one-way hash of that ID, the model used,
+the response status and the response time. We cannot guarantee how OpenRouter or the model provider retain your text or whether they use it to
+train models; their own terms and policies apply.</p>
+<p><strong>Providers you configure.</strong> If you add your own OpenRouter key or your own Sahu Cloud server URL, requests go there instead,
+with your key or token. The random install ID is not sent to a server you configure. OpenRouter can forward the request to the selected model provider;
+your own server may forward requests depending on how you operate it.</p>
 <p>Memory sharing is off by default. Turning it off omits the separately retrieved saved facts; it does not redact personal details already present in
 your current message, prior messages or assistant replies. These may include names, health concerns or previously discussed memories.
 Selecting On device avoids cloud-brain requests but requires an installed, usable model. When unavailable, the app offers setup guidance.

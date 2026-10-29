@@ -1,45 +1,56 @@
 // Sahu Cloud: an OpenAI-compatible /v1/chat/completions proxy in front of OpenRouter free models.
 // The OpenRouter key stays here; the app sends only its random install ID (Bearer) and the app key (X-Sahu-App).
+// Logs carry only a device hash, model, status and latency, never message content.
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
-const MAX_BODY_CHARS = 32_000;
+const MAX_BODY_BYTES = 32 * 1024;
 const MAX_MESSAGES = 40;
-const MAX_CHARS = 24_000;
 const MAX_TOKENS = 300;
 const INSTALL_ID = /^[A-Za-z0-9-]{16,64}$/;
 const ROLES = new Set(['system', 'user', 'assistant']);
+// Upstream statuses that mean "this model is unavailable", so the fallback model is tried.
+const FALLBACK_STATUSES = new Set([404, 503]);
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/health') return new Response('ok');
+    const models = [env.MODEL, env.FALLBACK_MODEL];
+    const configured = models.every(isFreeModel); // never a paid model
+    if (url.pathname === '/health') return configured ? new Response('ok') : error(500, 'Server is misconfigured');
     if (url.pathname !== '/v1/chat/completions') return error(404, 'Not found');
     if (request.method !== 'POST') return error(405, 'Use POST');
+    if (!configured) return error(500, 'Server is misconfigured');
 
     if (env.APP_KEY && request.headers.get('X-Sahu-App') !== env.APP_KEY) return error(401, 'Unknown app');
     const installId = (request.headers.get('Authorization') || '').replace(/^Bearer /, '');
     if (!INSTALL_ID.test(installId)) return error(401, 'Missing install ID');
 
-    const raw = await request.text();
-    if (raw.length > MAX_BODY_CHARS) return error(413, 'Request too large');
-    const body = parseBody(raw);
+    if (Number(request.headers.get('Content-Length')) > MAX_BODY_BYTES) return error(413, 'Request too large');
+    const bytes = await request.arrayBuffer();
+    if (bytes.byteLength > MAX_BODY_BYTES) return error(413, 'Request too large');
+    const body = parseBody(new TextDecoder().decode(bytes));
     if (!body) return error(400, 'Bad request');
 
-    const models = [env.MODEL, env.FALLBACK_MODEL].filter(Boolean);
-    if (!models.length || !models.every(isFreeModel)) return error(500, 'Server is misconfigured'); // never a paid model
+    const start = Date.now();
+    const device = await deviceHash(installId);
+    const log = (model, status) => console.log(JSON.stringify({ device, model, status, ms: Date.now() - start }));
 
-    // Per install first, then the global daily cap that protects the shared OpenRouter key.
-    for (const [name, limits] of [
-      [`install:${installId}`, { perMinute: num(env.PER_MINUTE, 10), perDay: num(env.PER_DAY, 150) }],
-      ['global', { perMinute: num(env.GLOBAL_PER_MINUTE, 60), perDay: num(env.GLOBAL_PER_DAY, 5000) }],
+    // Per device first, so a device over its limit doesn't use up the global allowance.
+    for (const [name, perDay] of [
+      [`device:${installId}`, num(env.DEVICE_DAILY_LIMIT, 15)],
+      ['global', num(env.GLOBAL_DAILY_LIMIT, 45)],
     ]) {
       const limiter = env.LIMITER.get(env.LIMITER.idFromName(name));
-      const res = await (await limiter.fetch('https://limiter/take', { method: 'POST', body: JSON.stringify(limits) })).json();
-      if (!res.ok) return error(429, 'Daily or per-minute limit reached', { 'Retry-After': String(res.retryAfter) });
+      const res = await (await limiter.fetch('https://limiter/take', { method: 'POST', body: JSON.stringify({ perDay }) })).json();
+      if (!res.ok) {
+        log(null, 429);
+        return dailyLimit(res.retryAfter);
+      }
     }
 
-    // Primary model, then the fallback. Only a failure before streaming starts can fall back.
-    for (const model of models) {
+    // MODEL first; FALLBACK_MODEL only if MODEL is unavailable before any token was sent. Never mid-stream.
+    for (const [i, model] of models.entries()) {
+      const last = i === models.length - 1;
       let upstream;
       try {
         upstream = await fetch(OPENROUTER_URL, {
@@ -49,6 +60,7 @@ export default {
             Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
             'X-Title': 'HeySahu',
           },
+          // Built from scratch: the client's model, tools, provider and route never reach OpenRouter.
           body: JSON.stringify({
             model,
             stream: true,
@@ -57,22 +69,25 @@ export default {
             provider: { allow_fallbacks: false },
           }),
         });
-      } catch (e) {
-        console.log(`${model}: ${e}`);
+      } catch {
+        log(model, 'unavailable');
+        if (last) break;
         continue;
       }
+      log(model, upstream.status);
       if (upstream.ok) {
         return new Response(upstream.body, {
           headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Sahu-Model': model },
         });
       }
-      console.log(`${model}: HTTP ${upstream.status}`);
+      if (upstream.status === 429) return dailyLimit(upstream.headers.get('Retry-After'));
+      if (!FALLBACK_STATUSES.has(upstream.status)) break;
     }
     return error(502, 'Cloud models are unavailable');
   },
 };
 
-/** Messages and a clamped max_tokens from the client's JSON, or null if it isn't a sane chat request. The client's model is ignored. */
+/** Messages and a clamped max_tokens from the client's JSON, or null if it isn't a sane chat request. Everything else is dropped. */
 export function parseBody(raw) {
   let json;
   try {
@@ -82,27 +97,34 @@ export function parseBody(raw) {
   }
   const msgs = json?.messages;
   if (!Array.isArray(msgs) || msgs.length < 1 || msgs.length > MAX_MESSAGES) return null;
-  let chars = 0;
   const messages = [];
   for (const m of msgs) {
     if (!ROLES.has(m?.role) || typeof m.content !== 'string') return null;
-    chars += m.content.length;
     messages.push({ role: m.role, content: m.content });
   }
-  if (chars > MAX_CHARS) return null;
   const asked = Number.isInteger(json.max_tokens) && json.max_tokens > 0 ? json.max_tokens : 200;
   return { messages, maxTokens: Math.min(asked, MAX_TOKENS) };
 }
 
 export const isFreeModel = (id) => typeof id === 'string' && id.endsWith(':free') && !/\s/.test(id);
 
-const num = (v, d) => (Number.isFinite(Number(v)) && v !== '' && v != null ? Number(v) : d);
-
-function error(status, message, headers = {}) {
-  return Response.json({ error: { message } }, { status, headers });
+/** First 12 hex chars of SHA-256(install ID): enough to follow one device in logs without the ID itself. */
+export async function deviceHash(installId) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(installId));
+  return [...new Uint8Array(digest).slice(0, 6)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** One instance per install ID (and one "global"): fixed one-minute and one-day (UTC) windows. */
+const num = (v, d) => (v == null || v === '' || isNaN(v) ? d : Number(v));
+
+function error(status, message) {
+  return Response.json({ error: { message } }, { status });
+}
+
+function dailyLimit(retryAfter) {
+  return Response.json({ error: 'daily_limit' }, { status: 429, headers: retryAfter ? { 'Retry-After': String(retryAfter) } : {} });
+}
+
+/** One instance per device (and one "global"): a daily count that resets at 00:00 UTC. */
 export class Limiter {
   constructor(state) {
     this.storage = state.storage;
@@ -113,15 +135,12 @@ export class Limiter {
   }
 }
 
-/** Counts one request if both windows have room. A single stored record, so storage never grows. */
-export async function take(storage, { perMinute, perDay }, now) {
-  const m = Math.floor(now / 60_000);
+/** Counts one request if today (UTC) still has room. A single stored record, so storage never grows. */
+export async function take(storage, { perDay }, now) {
   const d = Math.floor(now / 86_400_000);
   const s = (await storage.get('c')) || {};
-  const mc = s.m === m ? s.mc : 0;
   const dc = s.d === d ? s.dc : 0;
   if (dc >= perDay) return { ok: false, retryAfter: Math.ceil(((d + 1) * 86_400_000 - now) / 1000) };
-  if (mc >= perMinute) return { ok: false, retryAfter: Math.ceil(((m + 1) * 60_000 - now) / 1000) };
-  await storage.put('c', { m, mc: mc + 1, d, dc: dc + 1 });
+  await storage.put('c', { d, dc: dc + 1 });
   return { ok: true };
 }

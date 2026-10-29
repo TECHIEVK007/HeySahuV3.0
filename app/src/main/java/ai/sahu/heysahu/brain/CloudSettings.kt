@@ -1,6 +1,8 @@
 package ai.sahu.heysahu.brain
 
 import ai.sahu.heysahu.BuildConfig
+import ai.sahu.heysahu.core.BrainTier
+import ai.sahu.heysahu.core.DeviceProfile
 import android.content.Context
 import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
@@ -16,7 +18,14 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-enum class BrainMode { ON_DEVICE, AUTO, CLOUD_ONLY }
+enum class BrainMode {
+    ON_DEVICE, AUTO, CLOUD_ONLY;
+
+    companion object {
+        /** Never chosen: phones that can run Gemma stay on device; others use Auto (with Sahu Cloud when built in). */
+        fun default(tier: BrainTier) = if (tier == BrainTier.FULL_LOCAL) ON_DEVICE else AUTO
+    }
+}
 
 /** Where a reply came from; [label] is shown in the status pill. */
 enum class ReplySource(val label: String) { ON_DEVICE("on device"), SAHU_CLOUD("Sahu Cloud"), OPENROUTER("OpenRouter") }
@@ -86,6 +95,7 @@ data class CloudPrefs(
 class CloudSettings private constructor(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("brain_settings", Context.MODE_PRIVATE)
     private val secrets = SecretStore(prefs)
+    private val tier = DeviceProfile.read(context).tier
     private val _state = MutableStateFlow(load())
     val state: StateFlow<CloudPrefs> = _state.asStateFlow()
 
@@ -135,7 +145,7 @@ class CloudSettings private constructor(context: Context) {
     }
 
     private fun load() = CloudPrefs(
-        mode = prefs.getString("mode", null)?.let { runCatching { BrainMode.valueOf(it) }.getOrNull() } ?: BrainMode.AUTO,
+        mode = prefs.getString("mode", null)?.let { runCatching { BrainMode.valueOf(it) }.getOrNull() } ?: BrainMode.default(tier),
         cloudDefault = CloudProvider.defaultCloud(prefs.getString("cloud_default", null), BuildConfig.SAHU_CLOUD_URL.isNotBlank()),
         openRouterModel = prefs.getString("or_model", "").orEmpty(),
         sahuUrl = prefs.getString("sahu_url", "").orEmpty(),
