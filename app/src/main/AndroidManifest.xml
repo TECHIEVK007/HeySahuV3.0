@@ -90,5 +90,15 @@
             android:name=".service.WakeService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+        <!-- dbg › Share test log: hands the .txt in cache/logs to the share sheet. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.logs"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/log_paths" />
+        </provider>
     </application>
 </manifest>

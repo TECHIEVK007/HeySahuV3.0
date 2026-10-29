@@ -1,5 +1,6 @@
 package ai.sahu.heysahu.ui
 
+import ai.sahu.heysahu.BuildConfig
 import ai.sahu.heysahu.brain.BrainMode
 import ai.sahu.heysahu.brain.CloudProvider
 import ai.sahu.heysahu.brain.CloudSettings
@@ -179,6 +180,11 @@ fun SettingsScreen(onClose: () -> Unit) {
                     "Audio never leaves this phone. A cloud brain only receives the text of your request, the recent conversation and Sahu's persona. Keys are encrypted with Android Keystore.",
                     color = TextDim, fontSize = 12.sp,
                 )
+            }
+
+            Section("About") {
+                Text("HeySahu ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", color = TextPrimary, fontSize = 15.sp)
+                Text("Created by Vamsi Krishna.", color = TextDim, fontSize = 12.sp)
             }
             Spacer(Modifier.height(24.dp))
         }

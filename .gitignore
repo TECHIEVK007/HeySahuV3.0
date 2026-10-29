@@ -22,5 +22,9 @@ keystore.properties
 *.pem
 
 # Model files pushed to the phone (Gemma, Kokoro, Piper) — never commit
-models/
+/models/
+/app/models/
 *.litertlm
+
+# Team test builds
+dist/
