@@ -75,6 +75,7 @@ fun HomeContent(
     notice: String?,
     wordPulse: Long,
     speakLevel: Float?,
+    replySource: String,
     onTalk: () -> Unit,
     onToggleWake: () -> Unit,
 ) {
@@ -109,7 +110,7 @@ fun HomeContent(
                 maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = ContentMaxWidth),
             )
             Spacer(Modifier.height(if (short) 10.dp else 16.dp))
-            StatusPill(state, wakeRunning, notice)
+            StatusPill(state, wakeRunning, notice, replySource)
             Spacer(Modifier.height(if (short) 12.dp else 20.dp))
             Row(Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ActionCard(rememberVectorPainter(Icons.Outlined.DateRange), Cyan, "Plan my day", Modifier.weight(1f))
@@ -123,13 +124,13 @@ fun HomeContent(
 }
 
 @Composable
-private fun StatusPill(state: SahuState, wakeRunning: Boolean, notice: String?) {
+private fun StatusPill(state: SahuState, wakeRunning: Boolean, notice: String?, source: String) {
     val (dot, text) = when (state) {
         SahuState.Idle if notice != null -> Amber to notice
         SahuState.Idle -> Cyan to if (wakeRunning) "Listening for “Hey Sahu”" else "Ready when you are"
         SahuState.Listening -> Blue to "Listening…"
-        SahuState.Thinking -> Violet to "Thinking…"
-        is SahuState.Speaking -> Coral to "Speaking…"
+        SahuState.Thinking -> Violet to "Thinking… \u00b7 $source"
+        is SahuState.Speaking -> Coral to "Speaking \u00b7 $source"
         is SahuState.Error -> Red to state.msg
     }
     Row(

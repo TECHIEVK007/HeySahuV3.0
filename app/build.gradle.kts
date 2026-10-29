@@ -95,4 +95,5 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.17")
     testImplementation("androidx.test:core:1.7.0")
+    testImplementation("org.json:json:20260719") // real org.json for the SSE parser test (android.jar only has stubs)
 }

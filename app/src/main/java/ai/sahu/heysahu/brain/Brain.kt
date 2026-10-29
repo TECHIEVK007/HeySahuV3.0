@@ -73,14 +73,6 @@ object Brains {
         val tier = DeviceProfile.read(context).tier
         Log.i("SahuBrain", "tier $tier")
         // FULL_LOCAL implies a 64-bit ABI, which LiteRT-LM needs (it ships arm64-v8a and x86_64 only).
-        return if (tier == BrainTier.FULL_LOCAL) LocalGemmaBrain(context) else CloudComingSoonBrain
+        return BrainRouter(context, tier, if (tier == BrainTier.FULL_LOCAL) LocalGemmaBrain(context) else null)
     }
-}
-
-/** HYBRID / COMMAND_ONLY until the cloud brain lands (Step 9). */
-private object CloudComingSoonBrain : Brain {
-    override suspend fun reply(history: List<Turn>, userText: String, facts: List<String>, tools: List<ToolSpec>): Flow<BrainOut> =
-        throw BrainException("Cloud brain coming soon")
-
-    override fun cancel() = Unit
 }

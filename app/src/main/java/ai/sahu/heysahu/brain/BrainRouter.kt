@@ -1,0 +1,136 @@
+package ai.sahu.heysahu.brain
+
+import ai.sahu.heysahu.core.BrainTier
+import ai.sahu.heysahu.core.SahuBus
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.util.Log
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlin.coroutines.cancellation.CancellationException
+
+/**
+ * Picks the brain for each reply: Gemma on device, or a cloud provider (text only).
+ * Cloud failure or no first token within 10 s → Gemma, when this phone can run it. Never a paid model.
+ */
+class BrainRouter(
+    private val context: Context,
+    private val tier: BrainTier,
+    /** Gemma; null on HYBRID / COMMAND_ONLY phones. */
+    private val local: Brain?,
+) : Brain {
+    private val settings = CloudSettings.get(context)
+    @Volatile private var cloud: Brain? = null
+
+    sealed interface Decision {
+        data object Local : Decision
+        data class Cloud(val provider: CloudProvider, val fallbackToLocal: Boolean) : Decision
+        /** No brain can answer; [speech] is said instead (device actions still work). */
+        data class Unavailable(val speech: String) : Decision
+    }
+
+    override suspend fun reply(history: List<Turn>, userText: String, facts: List<String>, tools: List<ToolSpec>): Flow<BrainOut> {
+        val prefs = settings.state.value
+        val configured = CloudProvider.entries.filter { settings.config(it) != null }
+        return when (val d = decide(tier, prefs.mode, prefs.cloudDefault, configured, isOnline())) {
+            Decision.Local -> {
+                SahuBus.replySource.value = ReplySource.ON_DEVICE.label
+                local!!.reply(history, userText, facts, tools)
+            }
+            is Decision.Unavailable -> {
+                SahuBus.replySource.value = ReplySource.ON_DEVICE.label
+                flowOf(BrainOut.Text(d.speech))
+            }
+            is Decision.Cloud -> {
+                val config = settings.config(d.provider)!!
+                val brain = OpenAiCompatibleBrain(config).also { cloud = it }
+                SahuBus.replySource.value = d.provider.source.label
+                Log.i(TAG, "reply via ${d.provider} (${config.model}); memories ${if (prefs.shareMemories) "shared" else "withheld"}")
+                // Memories stay on the phone unless the user opted in.
+                val cloudFacts = if (prefs.shareMemories) facts else emptyList()
+                val fallback = if (d.fallbackToLocal && local != null) suspend { local.reply(history, userText, facts, tools) } else null
+                withFallback(brain.reply(history, userText, cloudFacts), fallback) { e ->
+                    Log.w(TAG, "${d.provider} failed before the first token; using the on-device brain", e)
+                    SahuBus.replySource.value = ReplySource.ON_DEVICE.label
+                    SahuBus.notice.value = "Cloud unavailable · on device"
+                }
+            }
+        }
+    }
+
+    /** Fact extraction etc. stay on device (Gemma only); not offered to the cloud. */
+    override suspend fun complete(system: String, prompt: String): String? = local?.complete(system, prompt)
+
+    override fun cancel() {
+        local?.cancel()
+        cloud?.cancel()
+    }
+
+    override fun preload() {
+        local?.preload()
+    }
+
+    override fun unload() {
+        local?.unload()
+    }
+
+    private fun isOnline(): Boolean {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    companion object {
+        private const val TAG = "SahuBrain"
+
+        const val OFFLINE_SPEECH = "I'm offline right now, so I can only do things on your phone, like setting an alarm or a timer, or calling someone."
+        const val NOT_SET_UP_SPEECH = "My cloud brain isn't set up yet. You can add one in Settings. Until then I can still set alarms, timers, and make calls."
+        const val NO_LOCAL_SPEECH = "This phone can't run my on-device brain. Switch Brain mode to Auto in Settings to use the cloud. I can still set alarms and timers."
+
+        /**
+         * [cloud], but if it fails before emitting anything (error, or no first token in time) and [fallback] exists,
+         * the fallback's reply instead. A failure mid-reply is not retried (half an answer was already spoken).
+         */
+        fun withFallback(cloud: Flow<BrainOut>, fallback: (suspend () -> Flow<BrainOut>)?, onFallback: (Exception) -> Unit): Flow<BrainOut> = flow {
+            var started = false
+            try {
+                cloud.collect {
+                    started = true
+                    emit(it)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (started || fallback == null) throw (e as? BrainException) ?: BrainException("Cloud brain failed", cause = e)
+                onFallback(e)
+                emitAll(fallback())
+            }
+        }
+
+        /**
+         * The routing rules. [configured]: providers with complete settings. [online]: a validated network.
+         * FULL_LOCAL: On device → Gemma; Auto → cloud only if a cloud default is picked; Cloud only → cloud.
+         * Both fall back to Gemma when the cloud isn't reachable. Other tiers: cloud when possible, else a spoken note.
+         */
+        fun decide(tier: BrainTier, mode: BrainMode, cloudDefault: CloudProvider?, configured: List<CloudProvider>, online: Boolean): Decision {
+            val hasLocal = tier == BrainTier.FULL_LOCAL
+            val pick = cloudDefault?.takeIf { it in configured }
+            if (hasLocal) {
+                return when (mode) {
+                    BrainMode.ON_DEVICE -> Decision.Local
+                    BrainMode.AUTO -> if (pick != null && online) Decision.Cloud(pick, fallbackToLocal = true) else Decision.Local
+                    BrainMode.CLOUD_ONLY -> {
+                        val p = pick ?: configured.firstOrNull()
+                        if (p != null && online) Decision.Cloud(p, fallbackToLocal = true) else Decision.Local
+                    }
+                }
+            }
+            if (mode == BrainMode.ON_DEVICE) return Decision.Unavailable(NO_LOCAL_SPEECH)
+            val p = pick ?: configured.firstOrNull() ?: return Decision.Unavailable(NOT_SET_UP_SPEECH)
+            return if (online) Decision.Cloud(p, fallbackToLocal = false) else Decision.Unavailable(OFFLINE_SPEECH)
+        }
+    }
+}

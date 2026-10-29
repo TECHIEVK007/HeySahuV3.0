@@ -2,6 +2,7 @@ package ai.sahu.heysahu.voice
 
 import ai.sahu.heysahu.brain.BrainException
 import ai.sahu.heysahu.brain.BrainOut
+import ai.sahu.heysahu.brain.ReplySource
 import ai.sahu.heysahu.brain.ToolSpec
 import ai.sahu.heysahu.core.PermissionAsk
 import ai.sahu.heysahu.tools.ActionAgent
@@ -253,6 +254,7 @@ class VoicePipeline(
             try {
                 // Answers to Sahu's questions, memory commands and rule-matched actions never reach the LLM.
                 actions.answerPending(text, ui)?.let { return@launch finishAction(text, it) }
+                SahuBus.replySource.value = ReplySource.ON_DEVICE.label // until the brain router picks a source
                 memory.handle(text)?.let { r ->
                     val said = speak(flowOf(r.speech))
                     store.saveTurn(text, said.text)
@@ -310,6 +312,7 @@ class VoicePipeline(
     }
 
     private suspend fun finishAction(userText: String, o: ActionAgent.Outcome) {
+        SahuBus.replySource.value = ReplySource.ON_DEVICE.label // tools always run on the phone
         store.saveTurn(userText, o.spoken)
         if (o.ttsError != null) {
             Log.w(TAG, "tts: ${o.ttsError}")

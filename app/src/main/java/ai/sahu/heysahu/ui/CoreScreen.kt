@@ -110,6 +110,8 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
     val speakLevel by vm.speakLevel.collectAsStateWithLifecycle()
     val ttsName by vm.ttsName.collectAsStateWithLifecycle()
     val confirmCard by vm.confirmCard.collectAsStateWithLifecycle()
+    val replySource by vm.replySource.collectAsStateWithLifecycle()
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     val permissionAsk by vm.permissionAsk.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val profile = remember { if (BuildConfig.DEBUG) DeviceProfile.read(context) else null }
@@ -132,6 +134,8 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
             CoreContent(
             state, caption, amplitude, profile, wakeRunning, lastWake, notice, wordPulse, speakLevel, ttsName, tab,
             confirmCard = confirmCard,
+            replySource = replySource,
+            onSettings = { showSettings = true },
             onConfirm = { yes -> WakeService.answer(context, yes) },
             onTab = { tab = it },
             onTalk = { withMic { WakeService.talk(context) } },
@@ -145,6 +149,7 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
         val brainHelp by vm.brainHelp.collectAsStateWithLifecycle()
         brainHelp?.let { BrainHelpDialog(it, onDismiss = vm::dismissBrainHelp) }
         permissionAsk?.let { PermissionAskDialog(it, onDone = vm::dismissPermissionAsk) }
+        if (showSettings) SettingsScreen(onClose = { showSettings = false })
         pendingMicAction?.let { action ->
             PermissionScreen(
                 onGranted = { pendingMicAction = null; action() },
@@ -266,15 +271,17 @@ fun CoreContent(
     onTalk: () -> Unit,
     confirmCard: ConfirmCard? = null,
     onConfirm: (Boolean) -> Unit = {},
+    replySource: String = "on device",
+    onSettings: () -> Unit = {},
     onToggleWake: () -> Unit,
     onDebugCycle: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().background(Bg)) {
         Column(Modifier.weight(1f).statusBarsPadding()) {
-            TopBar(profile, lastWake, ttsName, onDebugCycle)
+            TopBar(profile, lastWake, ttsName, onDebugCycle, onSettings)
             when (tab) {
                 Tab.Home -> Box(Modifier.weight(1f)) {
-                    HomeContent(state, caption, amplitude, wakeRunning, notice, wordPulse, speakLevel, onTalk, onToggleWake)
+                    HomeContent(state, caption, amplitude, wakeRunning, notice, wordPulse, speakLevel, replySource, onTalk, onToggleWake)
                     // Over the cards + mic row; the robot stays visible above it.
                     confirmCard?.let {
                         ConfirmCardView(it, onConfirm, Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp))
@@ -289,7 +296,7 @@ fun CoreContent(
 }
 
 @Composable
-private fun TopBar(profile: DeviceProfile?, lastWake: WakeDetection?, ttsName: String, onDebugCycle: () -> Unit) {
+private fun TopBar(profile: DeviceProfile?, lastWake: WakeDetection?, ttsName: String, onDebugCycle: () -> Unit, onSettings: () -> Unit) {
     Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp)) {
         Text(
             buildAnnotatedString {
@@ -300,8 +307,7 @@ private fun TopBar(profile: DeviceProfile?, lastWake: WakeDetection?, ttsName: S
             modifier = Modifier.align(Alignment.Center),
         )
         if (profile != null) DebugMenu(profile, lastWake, ttsName, onDebugCycle, Modifier.align(Alignment.CenterStart))
-        // Placeholder: no settings screen yet.
-        IconButton(onClick = {}, modifier = Modifier.align(Alignment.CenterEnd)) {
+        IconButton(onClick = onSettings, modifier = Modifier.align(Alignment.CenterEnd)) {
             Icon(Icons.Outlined.Settings, "Settings", tint = TextSecondary, modifier = Modifier.size(22.dp))
         }
     }

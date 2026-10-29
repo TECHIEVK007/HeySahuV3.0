@@ -44,6 +44,8 @@ object SahuBus {
     val speakLevel = MutableStateFlow<Float?>(null)
     /** Voice engine used for the last reply, for the debug menu. */
     val ttsName = MutableStateFlow("—")
+    /** Where the current/last reply comes from ("on device", "Sahu Cloud", "OpenRouter"); shown in the status pill. */
+    val replySource = MutableStateFlow("on device")
     /** HIGH-risk action waiting for yes / no. */
     val confirmCard = MutableStateFlow<ConfirmCard?>(null)
     val permissionAsk = MutableStateFlow<PermissionAsk?>(null)
@@ -70,6 +72,7 @@ class SahuViewModel : ViewModel() {
     val speakLevel: StateFlow<Float?> = SahuBus.speakLevel.asStateFlow()
     val ttsName: StateFlow<String> = SahuBus.ttsName.asStateFlow()
     val confirmCard: StateFlow<ConfirmCard?> = SahuBus.confirmCard.asStateFlow()
+    val replySource: StateFlow<String> = SahuBus.replySource.asStateFlow()
     val permissionAsk: StateFlow<PermissionAsk?> = SahuBus.permissionAsk.asStateFlow()
 
     fun dismissPermissionAsk(granted: Boolean) {
