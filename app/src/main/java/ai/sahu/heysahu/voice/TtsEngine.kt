@@ -1,5 +1,8 @@
 package ai.sahu.heysahu.voice
 
+import ai.sahu.heysahu.BuildConfig
+import ai.sahu.heysahu.brain.BrainRouter
+import ai.sahu.heysahu.brain.CloudSettings
 import ai.sahu.heysahu.core.BrainTier
 import ai.sahu.heysahu.core.DeviceProfile
 import ai.sahu.heysahu.core.SahuBus
@@ -32,12 +35,19 @@ interface TtsEngine {
 }
 
 /**
- * Uses the sherpa voice when it's loaded and healthy, the system TTS otherwise. Engine is chosen per turn.
+ * Engine chosen per turn: the premium cloud voice when it's on and the phone is online (it falls back by itself),
+ * otherwise the offline voice: the sherpa voice when it's loaded and healthy, the system TTS otherwise.
  * Holds transient audio focus while a reply is in progress so music ducks or pauses.
  */
-class TtsRouter(context: Context) : TtsEngine {
+class TtsRouter(private val context: Context) : TtsEngine {
     private val prefs = SahuPrefs.get(context)
-    private val android = AndroidTts(context) { prefs.state.value.speechSpeed }
+    private var closed = false
+    private var sherpa: SherpaTts? = null
+    // Auto's default is the system en-IN female voice; a sherpa voice is loaded only without one (or when chosen).
+    private val android: AndroidTts = AndroidTts(context, { prefs.state.value.speechSpeed }) {
+        if (!closed && (prefs.state.value.voiceEngine != VoiceEngine.AUTO || !android.indianVoice)) sherpa = loadSherpa()
+    }
+    private var cloud: CloudTts? = null
     private val audio = context.getSystemService(AudioManager::class.java)
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
         .setAudioAttributes(
@@ -50,23 +60,30 @@ class TtsRouter(context: Context) : TtsEngine {
         .setOnAudioFocusChangeListener(::onFocusChange, Handler(Looper.getMainLooper()))
         .build()
     private var onEnd: ((String?) -> Unit)? = null
-    private val sherpa: SherpaTts? = run {
+
+    private fun loadSherpa(): SherpaTts? {
         val dir = ai.sahu.heysahu.models.ModelManager.dir(context)
         val model = pickModel(DeviceProfile.read(context).tier, prefs.state.value.voiceEngine) { model -> ai.sahu.heysahu.models.ModelCatalog.ALL.firstOrNull { it.target == model.dir }?.let { ai.sahu.heysahu.models.ModelManager.isInstalled(context, it) } == true }
-        if (model == null) {
+        return if (model == null) {
             Log.i("SahuVoice", "no sherpa voice in $dir; using Android TTS")
             null
         } else {
             SherpaTts(File(dir, model.dir), model, voice = { prefs.state.value.kokoroVoice }, speed = { prefs.state.value.speechSpeed })
         }
     }
+
+    private fun offline(): TtsEngine = sherpa?.takeIf { it.usable } ?: android
+
+    private fun cloud(): CloudTts = cloud
+        ?: CloudTts(BuildConfig.SAHU_CLOUD_URL, BuildConfig.SAHU_CLOUD_TOKEN, CloudSettings.get(context).installId(), ::offline).also { cloud = it }
     private var current: TtsEngine = android
 
     override val name get() = current.name
 
     override fun begin(onStart: () -> Unit, onWord: () -> Unit, onLevel: (Float) -> Unit, onEnd: (String?) -> Unit) {
         stop()
-        current = sherpa?.takeIf { it.usable } ?: android
+        val premium = CloudTts.useCloud(prefs.state.value.premiumVoice, BuildConfig.SAHU_CLOUD_URL, BrainRouter.isOnline(context))
+        current = if (premium) cloud() else offline()
         SahuBus.ttsName.value = current.name
         this.onEnd = onEnd
         current.begin(onStart, onWord, onLevel) { err -> end(err) }
@@ -110,8 +127,10 @@ class TtsRouter(context: Context) : TtsEngine {
     }
 
     override fun shutdown() {
+        closed = true
         android.shutdown()
         sherpa?.shutdown()
+        cloud?.shutdown()
     }
 
     companion object {

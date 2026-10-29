@@ -24,6 +24,15 @@ your OpenRouter key, which never leaves the Worker.
 - **Logs:** one JSON line per upstream attempt or limit hit: `device` (first 12 hex chars of SHA-256 of the install
   ID), `model`, `status`, `ms`, and on a failed upstream call `error` (OpenRouter's error text, up to 300 characters). Never
   message content.
+- **Premium voice (`/v1/tts`):** optional ElevenLabs voice, off in the app by default. The app POSTs `{"text"}` (one
+  reply sentence, at most 400 characters; body at most 4 KB) with the same `X-Sahu-Token` / `X-Sahu-Device` headers.
+  The Worker sends it to ElevenLabs with `ELEVEN_VOICE_ID` and `ELEVEN_MODEL` (`eleven_flash_v2_5`: lowest latency, half
+  the credits) and streams back raw `pcm_22050` (16-bit mono), which the app plays without decoding. Limits, in
+  characters: `DEVICE_TTS_DAILY_CHARS` (1,000 per device per UTC day) and `GLOBAL_TTS_MONTHLY_CHARS` (18,000 for everyone
+  per UTC calendar month, sized for the ElevenLabs free plan's 10,000 credits at half credits per character). Over either:
+  429 `{"error":"tts_limit"}`. ElevenLabs errors: 502. Characters count when the request is accepted, even if ElevenLabs
+  then fails. Without the `ELEVENLABS_API_KEY` secret, `/v1/tts` returns 500 and the app uses its offline voice. Logs:
+  `device`, `tts`, `chars` (a count), `status`, `ms`, and ElevenLabs' error text on failure. Never the text.
 - **Identity:** the app sends the app token (`X-Sahu-Token`) and a random install ID (`X-Sahu-Device`, up to 64 of
   `A-Z a-z 0-9 . _ -`). Without an `APP_TOKEN` secret the Worker refuses every request. The token ships inside the
   APK, so it only keeps out casual misuse. The limits are what actually protect your key.
@@ -37,6 +46,7 @@ npm test                                   # Worker tests, no install needed
 npx wrangler@4 login
 npx wrangler@4 secret put OPENROUTER_API_KEY   # from openrouter.ai/keys
 npx wrangler@4 secret put APP_TOKEN            # a long random string; pipe it in so it isn't echoed
+npx wrangler@4 secret put ELEVENLABS_API_KEY   # optional, for the premium voice; from elevenlabs.io (Profile > API keys)
 npx wrangler@4 deploy
 ```
 
@@ -47,6 +57,7 @@ curl https://sahu-cloud.<you>.workers.dev/health    # → ok
 curl -N https://sahu-cloud.<you>.workers.dev/v1/chat/completions \
   -H "X-Sahu-Token: <APP_TOKEN>" -H "X-Sahu-Device: test-pc-1" \
   -d '{"messages":[{"role":"user","content":"Say hi"}]}'
+curl https://sahu-cloud.<you>.workers.dev/v1/tts -o hi.pcm   -H "X-Sahu-Token: <APP_TOKEN>" -H "X-Sahu-Device: test-pc-1"   -d '{"text":"Hi, I am Sahu."}'                 # raw 22,050 Hz 16-bit mono PCM
 ```
 
 Durable Objects use SQLite storage (`new_sqlite_classes`), so this runs on the Workers free plan.

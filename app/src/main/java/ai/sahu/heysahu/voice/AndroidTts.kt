@@ -6,14 +6,25 @@ import android.os.Looper
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import ai.sahu.heysahu.core.SahuLog as Log
 import java.util.Locale
 
-/** System TextToSpeech: fallback when no sherpa voice model is installed or it fails. Mouth follows word callbacks. */
-class AndroidTts(context: Context, private val speed: () -> Float = { VoiceConfig.TTS_SPEED }) : TtsEngine {
-    override val name = "Android TTS"
+/**
+ * System TextToSpeech: an installed Indian English female voice when there is one (the default voice then), US English
+ * otherwise. Mouth follows word callbacks. [onReady] runs on the main thread once the engine has initialized.
+ */
+class AndroidTts(
+    context: Context,
+    private val speed: () -> Float = { VoiceConfig.TTS_SPEED },
+    onReady: () -> Unit = {},
+) : TtsEngine {
+    override val name get() = if (indianVoice) "Android TTS en-IN" else "Android TTS"
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var ready: Boolean? = null // null while the engine is still initializing
+    /** An en-IN female voice is installed and in use. */
+    @Volatile var indianVoice = false
+        private set
     private val tts: TextToSpeech
     private var session: Session? = null
     private var nextSessionId = 0
@@ -29,9 +40,12 @@ class AndroidTts(context: Context, private val speed: () -> Float = { VoiceConfi
 
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
-            ready = status == TextToSpeech.SUCCESS && tts.setLanguage(Locale.US) >= TextToSpeech.LANG_AVAILABLE
+            val ok = status == TextToSpeech.SUCCESS
+            indianVoice = ok && runCatching { indianFemale(tts.voices.orEmpty()) }.getOrNull()?.let { tts.setVoice(it) == TextToSpeech.SUCCESS } == true
+            ready = ok && (indianVoice || tts.setLanguage(Locale.US) >= TextToSpeech.LANG_AVAILABLE)
             tts.setSpeechRate(VoiceConfig.TTS_SPEED)
             tts.setPitch(VoiceConfig.TTS_PITCH)
+            main.post(onReady)
         }
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) = event(utteranceId) { s ->
@@ -129,8 +143,16 @@ class AndroidTts(context: Context, private val speed: () -> Float = { VoiceConfi
         }, WATCHDOG, SystemClock.uptimeMillis() + budget)
     }
 
-    private companion object {
-        const val TAG = "SahuVoice"
-        val WATCHDOG = Any()
+    companion object {
+        private const val TAG = "SahuVoice"
+        private val WATCHDOG = Any()
+        /** Google's en-IN female voices. Engines don't report gender, so other voices count only if named "female". */
+        private val FEMALE_IN = listOf("en-in-x-ahp", "en-in-x-cxx", "en-in-x-ena", "en-in-language")
+
+        /** An installed (works offline) en-IN voice known to be female, or null. */
+        fun indianFemale(voices: Collection<Voice>): Voice? = voices
+            .filter { it.locale.language == "en" && it.locale.country == "IN" && !it.isNetworkConnectionRequired }
+            .filter { TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() }
+            .firstOrNull { v -> v.name.lowercase().let { n -> "female" in n || FEMALE_IN.any { n.startsWith(it) } } }
     }
 }

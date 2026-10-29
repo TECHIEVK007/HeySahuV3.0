@@ -39,7 +39,7 @@ class BrainRouter(
         if (revision != modelRevision) { localFailed = false; modelRevision = revision }
         val prefs = settings.state.value
         val configured = CloudProvider.entries.filter { settings.config(it) != null }
-        return when (val d = decide(tier, prefs.mode, prefs.cloudDefault, configured, isOnline(), !localFailed && local != null && ai.sahu.heysahu.models.ModelManager.isInstalled(context, ai.sahu.heysahu.models.ModelCatalog.GEMMA))) {
+        return when (val d = decide(tier, prefs.mode, prefs.cloudDefault, configured, isOnline(context), !localFailed && local != null && ai.sahu.heysahu.models.ModelManager.isInstalled(context, ai.sahu.heysahu.models.ModelCatalog.GEMMA))) {
             Decision.Local -> {
                 SahuBus.chatSetupRequired.value = false
                 SahuBus.replySource.value = ReplySource.ON_DEVICE.label
@@ -118,14 +118,14 @@ class BrainRouter(
         localFailed = false
     }
 
-    private fun isOnline(): Boolean {
-        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-    }
-
     companion object {
         private const val TAG = "SahuBrain"
+
+        fun isOnline(context: Context): Boolean {
+            val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
 
         const val CLOUD_FALLBACK_SPEECH = "My cloud brain didn't answer, I'll use my on-device brain."
         const val OFFLINE_SPEECH = "I'm offline right now, so I can only do things on your phone, like setting an alarm or a timer, or calling someone."

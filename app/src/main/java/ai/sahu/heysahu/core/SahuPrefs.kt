@@ -21,6 +21,8 @@ data class UserPrefs(
     val wakeSensitivity: Float = 0.5f,
     /** Model downloads on mobile data (default: Wi-Fi only). */
     val downloadOnMobileData: Boolean = false,
+    /** Speak replies with ElevenLabs via Sahu Cloud when online (reply text leaves the phone). */
+    val premiumVoice: Boolean = false,
 )
 
 /** Wake sensitivity slider → keyword-spotter trigger threshold (lower threshold = triggers more easily). */
@@ -52,6 +54,7 @@ class SahuPrefs private constructor(context: Context) {
     fun setSpeechSpeed(x: Float) = save { putFloat("speech_speed", x.coerceIn(0.7f, 1.4f)) }
     fun setWakeSensitivity(x: Float) = save { putFloat("wake_sensitivity", x.coerceIn(0f, 1f)) }
     fun setDownloadOnMobileData(on: Boolean) = save { putBoolean("download_mobile", on) }
+    fun setPremiumVoice(on: Boolean) = save { putBoolean("premium_voice", on) }
 
     /** "Delete all data": back to first-launch defaults (onboarding shows again). */
     fun clear() {
@@ -74,6 +77,7 @@ class SahuPrefs private constructor(context: Context) {
         speechSpeed = prefs.getFloat("speech_speed", 1.0f),
         wakeSensitivity = prefs.getFloat("wake_sensitivity", 0.5f),
         downloadOnMobileData = prefs.getBoolean("download_mobile", false),
+        premiumVoice = prefs.getBoolean("premium_voice", false),
     )
 
     companion object {

@@ -136,6 +136,12 @@ internal fun VoiceSection() {
                 }
             }
         }
+        val hasCloud = BuildConfig.SAHU_CLOUD_URL.isNotBlank()
+        SwitchRow(
+            "Premium cloud voice (ElevenLabs)",
+            if (hasCloud) "When online, Sahu's replies are sent to ElevenLabs to be spoken. Uses the offline voice when offline or over today's limit." else "Not available in this build.",
+            p.premiumVoice, enabled = hasCloud,
+        ) { prefs.setPremiumVoice(it) }
         var speed by remember { mutableFloatStateOf(p.speechSpeed) }
         Text("Speed: ${"%.1f".format(Locale.US, speed)}×", color = TextSecondary, fontSize = 13.sp)
         Slider(

@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { Limiter, parseBody, take, isFreeModel, deviceHash } from '../src/index.js';
+import worker, { Limiter, parseBody, take, takeChars, isFreeModel, deviceHash } from '../src/index.js';
 
 const ID = 'a1b2c3d4-e5f6-4711-8899-aabbccddeeff';
 const SECRET_TEXT = 'my secret diary entry';
@@ -25,6 +25,7 @@ let env;
 let upstreamCalls;
 let upstreamStatus; // per model: a status, or 'throw' for a network failure
 let upstreamBody; // per model: the SSE body of a 200
+let ttsStatus; // ElevenLabs: a status, or 'throw'
 let logs;
 const realFetch = globalThis.fetch;
 const realLog = console.log;
@@ -38,7 +39,13 @@ beforeEach(() => {
     DEVICE_DAILY_LIMIT: '3',
     GLOBAL_DAILY_LIMIT: '5',
     LIMITER: fakeNamespace(),
+    ELEVENLABS_API_KEY: 'xi-secret',
+    ELEVEN_VOICE_ID: 'voice1',
+    ELEVEN_MODEL: 'eleven_flash_v2_5',
+    DEVICE_TTS_DAILY_CHARS: '1000',
+    GLOBAL_TTS_MONTHLY_CHARS: '1500',
   };
+  ttsStatus = 200;
   upstreamCalls = [];
   upstreamStatus = {};
   upstreamBody = {};
@@ -46,6 +53,11 @@ beforeEach(() => {
   console.log = (...args) => logs.push(args.join(' '));
   globalThis.fetch = async (url, init) => {
     const body = JSON.parse(init.body);
+    if (url.includes('elevenlabs')) {
+      upstreamCalls.push({ url, headers: init.headers, body });
+      if (ttsStatus === 'throw') throw new TypeError('network down');
+      return new Response(ttsStatus === 200 ? new Uint8Array([1, 0, 2, 0]) : '{"detail":{"status":"quota_exceeded"}}', { status: ttsStatus });
+    }
     upstreamCalls.push({ url, headers: init.headers, body });
     const status = upstreamStatus[body.model] ?? 200;
     if (status === 'throw') throw new TypeError('network down');
@@ -264,4 +276,87 @@ test('parseBody and isFreeModel', () => {
   assert.ok(isFreeModel('google/gemma-4-31b-it:free'));
   assert.ok(!isFreeModel('openrouter/auto'));
   assert.ok(!isFreeModel('bad model:free'));
+});
+
+function say(text, headers = {}, id = ID) {
+  return worker.fetch(
+    new Request('https://sahu.example/v1/tts', {
+      method: 'POST',
+      headers: { 'X-Sahu-Token': 'app-secret', 'X-Sahu-Device': id, ...headers },
+      body: typeof text === 'string' ? JSON.stringify({ text }) : text.raw,
+    }),
+    env,
+  );
+}
+
+test('tts: streams PCM from ElevenLabs with the server key, voice and model; works without chat models', async () => {
+  delete env.MODEL;
+  const res = await say(SECRET_TEXT);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Content-Type'), 'audio/pcm');
+  assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], [1, 0, 2, 0]);
+  const [up] = upstreamCalls;
+  assert.equal(up.url, 'https://api.elevenlabs.io/v1/text-to-speech/voice1/stream?output_format=pcm_22050');
+  assert.equal(up.headers['xi-api-key'], 'xi-secret');
+  assert.deepEqual(up.body, { text: SECRET_TEXT, model_id: 'eleven_flash_v2_5' });
+});
+
+test('tts: same auth as chat; closed without a key', async () => {
+  assert.equal((await say('hi', { 'X-Sahu-Token': 'nope' })).status, 401);
+  assert.equal((await say('hi', {}, 'has space')).status, 401);
+  delete env.ELEVENLABS_API_KEY;
+  assert.equal((await say('hi')).status, 500);
+  assert.equal(upstreamCalls.length, 0);
+});
+
+test('tts: text at most 400 chars, body at most 4 KB, must be a non-empty string', async () => {
+  assert.equal((await say('x'.repeat(401))).status, 413);
+  assert.equal((await say({ raw: JSON.stringify({ text: 'x', pad: 'y'.repeat(5000) }) })).status, 413);
+  assert.equal((await say({ raw: 'not json' })).status, 400);
+  assert.equal((await say({ raw: '{"text":5}' })).status, 400);
+  assert.equal((await say('  ')).status, 400);
+  assert.equal(upstreamCalls.length, 0);
+  assert.equal((await say('x'.repeat(400))).status, 200);
+});
+
+test('tts: 1,000 chars per device per day, then the global monthly budget → 429 tts_limit', async () => {
+  assert.equal((await say('x'.repeat(400))).status, 200);
+  assert.equal((await say('x'.repeat(400))).status, 200);
+  const limited = await say('x'.repeat(201)); // 1,001 > 1,000
+  assert.equal(limited.status, 429);
+  assert.deepEqual(await limited.json(), { error: 'tts_limit' });
+  assert.ok(Number(limited.headers.get('Retry-After')) > 0);
+  assert.equal((await say('x'.repeat(200))).status, 200); // exactly 1,000
+  const other = '00000000-0000-0000-0000-000000000000';
+  assert.equal((await say('x'.repeat(400), {}, other)).status, 200); // global: 1,400 of 1,500
+  assert.equal((await say('x'.repeat(101), {}, other)).status, 429);
+  assert.equal(upstreamCalls.length, 4);
+});
+
+test('tts: ElevenLabs failure → 502; logs never contain the text', async () => {
+  ttsStatus = 401;
+  assert.equal((await say(SECRET_TEXT)).status, 502);
+  ttsStatus = 'throw';
+  assert.equal((await say(SECRET_TEXT)).status, 502);
+  ttsStatus = 200;
+  await say(SECRET_TEXT);
+  assert.equal(logs.length, 3);
+  for (const line of logs) assert.ok(!line.includes(SECRET_TEXT) && !line.includes(ID));
+  assert.deepEqual(logs.map((l) => JSON.parse(l).status), [401, 'unavailable', 200]);
+  assert.equal(JSON.parse(logs[0]).error, 'quota_exceeded');
+});
+
+test('takeChars(): day resets at 00:00 UTC, month on the 1st (UTC)', async () => {
+  const data = new Map();
+  const storage = { get: async (k) => data.get(k), put: async (k, v) => void data.set(k, v) };
+  const t0 = Date.UTC(2026, 9, 31, 23, 0, 0);
+  assert.ok((await takeChars(storage, { n: 10, limit: 15, period: 'month' }, t0)).ok);
+  const full = await takeChars(storage, { n: 6, limit: 15, period: 'month' }, t0);
+  assert.equal(full.ok, false);
+  assert.equal(full.retryAfter, 3600); // until 1 Nov 00:00 UTC
+  assert.ok((await takeChars(storage, { n: 15, limit: 15, period: 'month' }, Date.UTC(2026, 10, 1))).ok);
+  data.clear();
+  assert.ok((await takeChars(storage, { n: 15, limit: 15, period: 'day' }, t0)).ok);
+  assert.equal((await takeChars(storage, { n: 1, limit: 15, period: 'day' }, t0 + 1000)).retryAfter, 3599);
+  assert.ok((await takeChars(storage, { n: 1, limit: 15, period: 'day' }, Date.UTC(2026, 10, 1))).ok);
 });

@@ -27,6 +27,11 @@ train models; their own terms and policies apply.</p>
 <p><strong>Providers you configure.</strong> If you add your own OpenRouter key or your own Sahu Cloud server URL, requests go there instead,
 with your key or token. The random install ID is not sent to a server you configure. OpenRouter can forward the request to the selected model provider;
 your own server may forward requests depending on how you operate it.</p>
+<p><strong>Premium cloud voice (ElevenLabs).</strong> Off by default. If you turn on Settings &gt; Voice &gt; Premium cloud voice and your phone is
+online, the text of each of Sahu's replies is sent, one sentence at a time, through Sahu Cloud to ElevenLabs, which returns the spoken audio.
+Your microphone audio and your own words are not sent for this. Sahu Cloud counts the number of characters per random install ID to apply daily
+and monthly limits; it does not log the reply text. When the voice is off, offline, or over its limit, replies are spoken on your phone.
+ElevenLabs' own terms and privacy policy apply to the text it receives; we cannot guarantee how it retains that text.</p>
 <p>Memory sharing is off by default. Turning it off omits the separately retrieved saved facts; it does not redact personal details already present in
 your current message, prior messages or assistant replies. These may include names, health concerns or previously discussed memories.
 Selecting On device avoids cloud-brain requests but requires an installed, usable model. When unavailable, the app offers setup guidance.

@@ -17,7 +17,8 @@ Review the actual configured services before answering Play Console. No artifact
 | Financial information | No payment/account collection feature observed | Users could type sensitive information; no payment SDK or paid-model selection implemented. |
 | Purpose | App functionality | No advertising/personalized-ad or analytics pipeline found in the inspected dependencies/source. |
 | Required or optional | Cloud transmission optional overall | Cloud text/history is required for a cloud reply. On-device mode needs installed compatible files; release model downloads remain disabled. Phone actions can still work locally. |
-| Third-party sharing | Unresolved classification: review each recipient | Built-in path: Sahu Cloud (developer-operated Cloudflare Worker, server/sahu-cloud-worker) → OpenRouter → the free model's provider. User-configured paths: OpenRouter and its provider, or the user's own Sahu Cloud endpoint and its upstreams. Do not assume every recipient qualifies as a service provider or user-initiated sharing exception. |
+| Premium cloud voice | Yes when "Premium cloud voice (ElevenLabs)" is on (off by default) and the phone is online | CloudTts sends each reply sentence's text (max 400 chars) with the app token and random install ID to Sahu Cloud /v1/tts, which forwards the text only to ElevenLabs and streams back audio. No microphone audio or user transcript. The Worker counts characters per install ID (1,000/day) and globally (18,000/month) and logs device hash, character count, status and latency, never the text. Off, offline, over the limit or a 3 s timeout: the on-phone voice speaks. |
+| Third-party sharing | Unresolved classification: review each recipient | Built-in path: Sahu Cloud (developer-operated Cloudflare Worker, server/sahu-cloud-worker) → OpenRouter → the free model's provider. Premium voice: Sahu Cloud → ElevenLabs (assistant reply text). User-configured paths: OpenRouter and its provider, or the user's own Sahu Cloud endpoint and its upstreams. Do not assume every recipient qualifies as a service provider or user-initiated sharing exception. |
 | Ephemeral processing | Unresolved; do not claim it | Sahu Cloud itself stores no message text (logs: device hash, model, status, latency; Cloudflare's own platform logging still applies). OpenRouter and model-provider retention and training use are not guaranteed by us; need written details from each. |
 | Encrypted in transit | HTTPS enforced for remote provider configuration | Localhost/127.0.0.1/10.0.2.2 HTTP exceptions exist for development. Transport is not end-to-end encryption against the provider. Verify final release network policy. |
 | Deletion request/mechanism | Local deletion available; external deletion unresolved | Settings Delete all data clears local app data/credentials and stops work, retaining model files. It cannot delete provider-held requests or external exports. Supply contact and provider deletion procedure. |
@@ -27,11 +28,12 @@ Review the actual configured services before answering Play Console. No artifact
 
 For OpenRouter and every enabled model provider, document identity, terms, retention, model-training use, subprocessors,
 processing regions, deletion/contact route and contractual status. Repeat for the built-in Sahu Cloud (Cloudflare account, Worker logs/observability retention) and its upstreams:
-currently OpenRouter with `google/gemma-4-31b-it:free` and fallback `nvidia/nemotron-3.5-lightning:free` (wrangler.toml).
+currently OpenRouter with `google/gemma-4-31b-it:free` and fallback `nvidia/nemotron-3.5-lightning:free` (wrangler.toml),
+and ElevenLabs (`eleven_flash_v2_5`) for the premium voice: review its retention, training use and zero-retention options for the plan used.
 No production endpoint, provider contract or hosting policy is assumed from placeholder configuration.
 
 Code evidence: brain/BrainRouter.kt, brain/OpenAiCompatibleBrain.kt, brain/CloudSettings.kt,
-memory/MemoryStore.kt, memory/MemoryExport.kt, voice/VoicePipeline.kt, voice/AndroidTts.kt,
+memory/MemoryStore.kt, memory/MemoryExport.kt, voice/VoicePipeline.kt, voice/AndroidTts.kt, voice/CloudTts.kt,
 core/TestLog.kt, AndroidManifest.xml and app/build.gradle.kts.
 
 Current primary guidance: [Play Data safety definitions](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en).

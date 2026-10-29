@@ -2,7 +2,7 @@ name = "sahu-cloud"
 main = "src/index.js"
 compatibility_date = "2026-10-01"
 
-# Secrets (wrangler secret put): OPENROUTER_API_KEY, APP_TOKEN
+# Secrets (wrangler secret put): OPENROUTER_API_KEY, APP_TOKEN, ELEVENLABS_API_KEY
 [vars]
 MODEL = "google/gemma-4-31b-it:free"
 FALLBACK_MODEL = "nvidia/nemotron-3.5-lightning:free"
@@ -11,6 +11,12 @@ MODEL_COOLDOWN_MINUTES = "10"
 # Requests per day, reset at 00:00 UTC.
 DEVICE_DAILY_LIMIT = "15"
 GLOBAL_DAILY_LIMIT = "45"
+# Premium voice (/v1/tts). Flash v2.5: ElevenLabs' lowest-latency model, half the credits per character.
+ELEVEN_VOICE_ID = "eh5YJlyB5bmWfcmcEsLN"
+ELEVEN_MODEL = "eleven_flash_v2_5"
+# Spoken characters: per device per UTC day, and for everyone per UTC calendar month (sized for the free plan).
+DEVICE_TTS_DAILY_CHARS = "1000"
+GLOBAL_TTS_MONTHLY_CHARS = "18000"
 
 [[durable_objects.bindings]]
 name = "LIMITER"

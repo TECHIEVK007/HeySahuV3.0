@@ -1,6 +1,6 @@
-// Sahu Cloud: an OpenAI-compatible /v1/chat/completions proxy in front of OpenRouter free models.
-// The OpenRouter key stays here; the app sends only the app token (X-Sahu-Token) and its random install ID (X-Sahu-Device).
-// Logs carry only a device hash, model, status and latency, never message content.
+// Sahu Cloud: an OpenAI-compatible /v1/chat/completions proxy in front of OpenRouter free models, and /v1/tts in front
+// of ElevenLabs (the optional premium voice). The OpenRouter and ElevenLabs keys stay here; the app sends only the app token (X-Sahu-Token) and its random install ID (X-Sahu-Device).
+// Logs carry only a device hash, model, status and latency, never message content or spoken text.
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const MAX_BODY_BYTES = 32 * 1024;
@@ -10,6 +10,11 @@ const DEVICE_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const ROLES = new Set(['system', 'user', 'assistant']);
 // Upstream statuses that mean "this model is unavailable or busy right now", so the fallback model is tried.
 const FALLBACK_STATUSES = new Set([404, 429, 503]);
+const ELEVEN_URL = 'https://api.elevenlabs.io/v1/text-to-speech';
+// Raw 16-bit mono PCM: no decoder on the phone, and the app measures the mouth level straight from the samples.
+export const TTS_FORMAT = 'pcm_22050';
+const MAX_TTS_CHARS = 400;
+const MAX_TTS_BODY_BYTES = 4 * 1024;
 
 export default {
   async fetch(request, env) {
@@ -17,13 +22,15 @@ export default {
     const models = [env.MODEL, env.FALLBACK_MODEL];
     const configured = models.every(isFreeModel); // never a paid model
     if (url.pathname === '/health') return configured ? new Response('ok') : error(500, 'Server is misconfigured');
-    if (url.pathname !== '/v1/chat/completions') return error(404, 'Not found');
+    const tts = url.pathname === '/v1/tts';
+    if (url.pathname !== '/v1/chat/completions' && !tts) return error(404, 'Not found');
     if (request.method !== 'POST') return error(405, 'Use POST');
-    if (!configured || !env.APP_TOKEN) return error(500, 'Server is misconfigured'); // no token set: closed, not open
+    if (!(tts || configured) || !env.APP_TOKEN) return error(500, 'Server is misconfigured'); // no token set: closed, not open
 
     if (request.headers.get('X-Sahu-Token') !== env.APP_TOKEN) return error(401, 'Unknown app');
     const installId = request.headers.get('X-Sahu-Device') || '';
     if (!DEVICE_ID.test(installId)) return error(401, 'Missing device ID');
+    if (tts) return speak(request, env, installId);
 
     if (Number(request.headers.get('Content-Length')) > MAX_BODY_BYTES) return error(413, 'Request too large');
     const bytes = await request.arrayBuffer();
@@ -107,6 +114,58 @@ export default {
     return error(502, 'Cloud models are unavailable');
   },
 };
+
+/** POST /v1/tts {"text"}: one sentence (at most 400 chars) as streamed PCM from ElevenLabs, within the character limits. */
+async function speak(request, env, installId) {
+  if (!env.ELEVENLABS_API_KEY || !env.ELEVEN_VOICE_ID || !env.ELEVEN_MODEL) return error(500, 'Server is misconfigured');
+  if (Number(request.headers.get('Content-Length')) > MAX_TTS_BODY_BYTES) return error(413, 'Request too large');
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength > MAX_TTS_BODY_BYTES) return error(413, 'Request too large');
+  let text;
+  try {
+    text = JSON.parse(new TextDecoder().decode(bytes)).text;
+  } catch {
+    return error(400, 'Bad request');
+  }
+  if (typeof text !== 'string' || !text.trim()) return error(400, 'Bad request');
+  if (text.length > MAX_TTS_CHARS) return error(413, 'Text too long');
+
+  const start = Date.now();
+  const device = await deviceHash(installId);
+  const log = (status, error) => console.log(JSON.stringify({ device, tts: true, chars: text.length, status, ms: Date.now() - start, error }));
+
+  // Per device first, so a device over its limit doesn't use up the global allowance.
+  // shortcut: characters count before ElevenLabs answers, so a failed call still uses them; fine at these sizes.
+  for (const [name, limit, period] of [
+    [`tts:${installId}`, num(env.DEVICE_TTS_DAILY_CHARS, 1000), 'day'],
+    ['tts-global', num(env.GLOBAL_TTS_MONTHLY_CHARS, 18000), 'month'],
+  ]) {
+    const limiter = env.LIMITER.get(env.LIMITER.idFromName(name));
+    const res = await (await limiter.fetch('https://limiter/chars', { method: 'POST', body: JSON.stringify({ n: text.length, limit, period }) })).json();
+    if (!res.ok) {
+      log(429);
+      return Response.json({ error: 'tts_limit' }, { status: 429, headers: { 'Retry-After': String(res.retryAfter) } });
+    }
+  }
+
+  let upstream;
+  try {
+    upstream = await fetch(`${ELEVEN_URL}/${encodeURIComponent(env.ELEVEN_VOICE_ID)}/stream?output_format=${TTS_FORMAT}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'xi-api-key': env.ELEVENLABS_API_KEY },
+      body: JSON.stringify({ text, model_id: env.ELEVEN_MODEL }),
+    });
+  } catch {
+    log('unavailable');
+    return error(502, 'Cloud voice is unavailable');
+  }
+  if (!upstream.ok) {
+    log(upstream.status, await upstreamError(upstream));
+    return error(502, 'Cloud voice is unavailable');
+  }
+  log(upstream.status);
+  return new Response(upstream.body, { headers: { 'Content-Type': 'audio/pcm', 'Cache-Control': 'no-store', 'X-Sahu-Format': TTS_FORMAT } });
+}
 
 /** Messages and a clamped max_tokens from the client's JSON, or null if it isn't a sane chat request. Everything else is dropped. */
 export function parseBody(raw) {
@@ -192,12 +251,14 @@ export async function firstContent(body) {
   }
 }
 
-/** OpenRouter's error message plus the provider's raw note, if any, capped at 300 chars. */
+/** The upstream's error message (OpenRouter: plus the provider's raw note; ElevenLabs: its detail), capped at 300 chars. */
 export async function upstreamError(res) {
   const text = await res.text().catch(() => '');
   try {
-    const e = JSON.parse(text).error || {};
-    return [e.message, e.metadata?.raw].filter(Boolean).join(' | ').slice(0, 300);
+    const json = JSON.parse(text);
+    const e = json.error || {};
+    const detail = json.detail && (json.detail.message || json.detail.status || JSON.stringify(json.detail));
+    return [e.message, e.metadata?.raw, detail].filter(Boolean).join(' | ').slice(0, 300);
   } catch {
     return text.slice(0, 300);
   }
@@ -216,6 +277,7 @@ function dailyLimit(retryAfter) {
 /**
  * One instance per device (and one "global"): a daily count that resets at 00:00 UTC.
  * The "cooldown" instance instead keeps when MODEL may be tried again (/cooldown: GET reads, POST sets).
+ * "tts:<device>" and "tts-global" count spoken characters instead (/chars).
  */
 export class Limiter {
   constructor(state) {
@@ -230,6 +292,7 @@ export class Limiter {
       }
       return Response.json({ until: (await this.storage.get('until')) || 0 });
     }
+    if (new URL(request.url).pathname === '/chars') return Response.json(await takeChars(this.storage, await request.json(), Date.now()));
     return Response.json(await take(this.storage, await request.json(), Date.now()));
   }
 }
@@ -241,5 +304,20 @@ export async function take(storage, { perDay }, now) {
   const dc = s.d === d ? s.dc : 0;
   if (dc >= perDay) return { ok: false, retryAfter: Math.ceil(((d + 1) * 86_400_000 - now) / 1000) };
   await storage.put('c', { d, dc: dc + 1 });
+  return { ok: true };
+}
+
+/**
+ * Counts n characters if the period still has room for them: 'day' resets at 00:00 UTC, 'month' on the 1st (UTC).
+ * A single stored record per instance, so storage never grows.
+ */
+export async function takeChars(storage, { n, limit, period }, now) {
+  const t = new Date(now);
+  const p = period === 'month' ? t.getUTCFullYear() * 12 + t.getUTCMonth() : Math.floor(now / 86_400_000);
+  const next = period === 'month' ? Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 1) : (p + 1) * 86_400_000;
+  const s = (await storage.get('t')) || {};
+  const used = s.p === p ? s.used : 0;
+  if (used + n > limit) return { ok: false, retryAfter: Math.ceil((next - now) / 1000) };
+  await storage.put('t', { p, used: used + n });
   return { ok: true };
 }

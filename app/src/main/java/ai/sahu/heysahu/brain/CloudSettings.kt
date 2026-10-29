@@ -134,7 +134,7 @@ class CloudSettings private constructor(context: Context) {
     }
 
     /** Random per-install ID; the built-in Sahu Cloud limits requests per ID. Not tied to the device or the user. */
-    private fun installId(): String = prefs.getString("install_id", null)
+    fun installId(): String = prefs.getString("install_id", null)
         ?: UUID.randomUUID().toString().also { prefs.edit().putString("install_id", it).apply() }
 
     private fun secretName(p: CloudProvider) = if (p == CloudProvider.OPENROUTER) "openrouter_key" else "sahu_token"
