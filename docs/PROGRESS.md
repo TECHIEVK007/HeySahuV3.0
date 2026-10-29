@@ -1,6 +1,15 @@
 # HeySahu — progress
 
-**Status:** Step 12 preparation finished on 29 Oct 2026; signing, screenshots and device acceptance remain blocked. Not ready to publish.
+**Status (29 Oct 2026, end of day):** Sahu Cloud is live and built into the 0.9.1-test APK. Step 12 preparation is
+finished; signing, screenshots and device acceptance remain blocked. Not ready to publish.
+
+- **Sahu Cloud:** `https://sahu-cloud.saivamsikrishna-2023.workers.dev`, Worker version `045b5e46`. Google Gemma 4 31B
+  (`google/gemma-4-31b-it:free`) first, NVIDIA Nemotron 3.5 Lightning (`nvidia/nemotron-3.5-lightning:free`, reasoning
+  off) as fallback, both free via OpenRouter. A 10-minute Gemma cooldown after a 429/503. Empty-reply safety: no
+  silent replies; the app says so and uses Gemma on device where it can. Limits: 15 requests per device and 45 in
+  total per day, reset 00:00 UTC. The last live test answered "Hi Vamsi!" (Nemotron; Gemma was rate-limited upstream).
+- **Test build:** `dist/HeySahu-0.9.1-test.apk` (versionName 0.9.1-test, 172,849,229 bytes; `dist/` is not committed).
+  174 app tests and 21 Worker tests pass.
 
 ## Steps
 
@@ -20,30 +29,32 @@
 | 11 | Complete; device review pending | `704b5e1`, `6a6bb49`, `d3df646`; merged `ca62e95` | Onboarding, settings, model manager, accessibility and context/routing fixes |
 | 12 | Prepared; release blocked | `83d4b81`; merged `7046e30` | R8/signing guards, release privacy, Play drafts and graphics; see below |
 | V2 fix | Done; device acceptance pending | `94fb4f5`; merged `876d107` | Onboarding bugfix pass (see V2 audit below) |
-| Sahu Cloud proxy | Done; not deployed | this commit | Cloudflare Worker in `server/sahu-cloud-worker` (OpenRouter free models, primary + fallback, Durable Object limits per install and global); built in to the app as the default cloud brain via `local.properties` |
+| Sahu Cloud proxy | Done; live | `d22ba2b`, `6632de8`, `44f991e`, `7695dbf`, `8893204`, `727d4fa` | Cloudflare Worker in `server/sahu-cloud-worker` (OpenRouter free models, primary + fallback, Durable Object limits per install and global); built in to the app as the default cloud brain via `local.properties` |
 
 Other commits: `86efcac` (git-ignore local model files), plus the 0.9.0-test build commit `dfc8366` (version, "Share test log",
 TESTING.md, this file).
 
 ## Known open items
 
-- No real-phone acceptance test has been performed. `adb devices -l` listed no attached devices/emulators.
-- Model URLs and SHA-256 hashes remain centralized TODO placeholders in `ModelCatalog.kt`, awaiting your hosting.
-  Downloads explain why they are disabled. Debug adb installation remains available. Download/resume/foreground
-  scheduling needs an end-to-end test once hosting is supplied; helper tests do not prove network integration.
-- adb installations are checked for readable, plausible-size brain files / required nonempty voice assets, but do not
-  have a trusted hosting hash. Actual model compatibility and successful JNI initialization require a phone test.
-- Release keystore creation and Play closed testing (12 testers, 14 days) remain pending. No release key was created.
-- Sahu Cloud is deployed at `https://sahu-cloud.saivamsikrishna-2023.workers.dev` (29 Oct 2026). Builds include it when
-  `local.properties` has `SAHU_CLOUD_URL` and `APP_TOKEN` (see `server/sahu-cloud-worker/DEPLOY.md`); 0.9.1-test does.
-- Sahu Cloud live tests (29 Oct 2026): Gemma got OpenRouter 429 "temporarily rate-limited upstream" (provider
-  congestion). Nemotron spent all max_tokens on reasoning (672 reasoning chars, 0 text); with reasoning off it answered
-  ("Hi Vamsi!"). The final Gemma → Nemotron configuration (`a376b434`) has not had a live request yet.
-- With Sahu Cloud built in, HYBRID/COMMAND_ONLY phones default to Auto with Sahu Cloud; FULL_LOCAL phones default to
-  On device. Onboarding, the privacy policy and the data-safety draft describe this; the provider retention/training
-  review and the contact email are still open. The 45/day global limit suits a small test group only.
-- Unsupported/unknown countries now use the generic local-emergency/trusted-person guidance and helpline directory,
-  rather than an India number. The existing India entry is preserved.
+- **Real-phone testing:** no real-phone acceptance test yet (`adb devices -l` listed nothing). Model compatibility,
+  JNI start-up, wake word, TalkBack, OEM battery screens and Sahu Cloud from a phone all need a device.
+- **Team test feedback:** hand out 0.9.1-test (see TESTING.md) and collect Share test log reports.
+- **Release keystore:** not created yet; release builds refuse to run without it.
+- **Privacy policy:** `docs/play/privacy-policy.html` still has the `[CONTACT EMAIL - REQUIRED]` placeholder and isn't
+  hosted (intended address https://sahuai.in/heysahu/privacy). The OpenRouter and model-provider retention/training
+  review is still open.
+- **Model hosting (R2):** model URLs and SHA-256 hashes are TODO placeholders in `ModelCatalog.kt`, so in-app downloads
+  are disabled. Host the files (Cloudflare R2), fill in URLs and hashes, then test download/resume/cancel end to end.
+  adb-installed models are only size-checked, not hash-verified.
+- **Play Console:** create the app listing and run the closed test (12 testers, 14 days).
+- **Disable Worker preview URLs:** turn off `*.workers.dev` preview URLs for `sahu-cloud` (`preview_urls = false` in
+  `wrangler.toml`, or the dashboard) so only the main URL serves the Worker.
+- **Flaky test:** `VerifiedModelDownloadTest.cancellingABlockedSocketClosesTheTransfer` sometimes hits its 3 s timeout
+  under load (passes alone); raise the timeout.
+- **Sahu Cloud capacity:** 45 requests a day in total suits a small test group only; Gemma was rate-limited upstream on
+  every live request today, so most replies currently come from Nemotron.
+- Unsupported/unknown countries use the generic local-emergency/trusted-person guidance and helpline directory, rather
+  than an India number. The existing India entry is preserved.
 
 ## Step 11 completion and verification
 
