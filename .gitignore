@@ -34,3 +34,6 @@ dist/
 node_modules/
 .wrangler/
 .dev.vars
+
+# Live TTS test output
+tts-test.*

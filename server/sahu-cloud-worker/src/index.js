@@ -135,17 +135,23 @@ async function speak(request, env, installId) {
   const log = (status, error) => console.log(JSON.stringify({ device, tts: true, chars: text.length, status, ms: Date.now() - start, error }));
 
   // Per device first, so a device over its limit doesn't use up the global allowance.
-  // shortcut: characters count before ElevenLabs answers, so a failed call still uses them; fine at these sizes.
+  // Characters are taken up front and given back if no audio comes (global limit hit, or ElevenLabs fails).
+  const charged = [];
+  const chars = (limiter, n, limit, period) =>
+    limiter.fetch('https://limiter/chars', { method: 'POST', body: JSON.stringify({ n, limit, period }) }).then((r) => r.json());
+  const refund = () => Promise.all(charged.map(([limiter, limit, period]) => chars(limiter, -text.length, limit, period)));
   for (const [name, limit, period] of [
     [`tts:${installId}`, num(env.DEVICE_TTS_DAILY_CHARS, 1000), 'day'],
     ['tts-global', num(env.GLOBAL_TTS_MONTHLY_CHARS, 18000), 'month'],
   ]) {
     const limiter = env.LIMITER.get(env.LIMITER.idFromName(name));
-    const res = await (await limiter.fetch('https://limiter/chars', { method: 'POST', body: JSON.stringify({ n: text.length, limit, period }) })).json();
+    const res = await chars(limiter, text.length, limit, period);
     if (!res.ok) {
+      await refund();
       log(429);
       return Response.json({ error: 'tts_limit' }, { status: 429, headers: { 'Retry-After': String(res.retryAfter) } });
     }
+    charged.push([limiter, limit, period]);
   }
 
   let upstream;
@@ -156,10 +162,12 @@ async function speak(request, env, installId) {
       body: JSON.stringify({ text, model_id: env.ELEVEN_MODEL }),
     });
   } catch {
+    await refund();
     log('unavailable');
     return error(502, 'Cloud voice is unavailable');
   }
   if (!upstream.ok) {
+    await refund();
     log(upstream.status, await upstreamError(upstream));
     return error(502, 'Cloud voice is unavailable');
   }
@@ -308,7 +316,7 @@ export async function take(storage, { perDay }, now) {
 }
 
 /**
- * Counts n characters if the period still has room for them: 'day' resets at 00:00 UTC, 'month' on the 1st (UTC).
+ * Counts n characters if the period still has room for them (a negative n gives them back): 'day' resets at 00:00 UTC, 'month' on the 1st (UTC).
  * A single stored record per instance, so storage never grows.
  */
 export async function takeChars(storage, { n, limit, period }, now) {
@@ -317,6 +325,10 @@ export async function takeChars(storage, { n, limit, period }, now) {
   const next = period === 'month' ? Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 1) : (p + 1) * 86_400_000;
   const s = (await storage.get('t')) || {};
   const used = s.p === p ? s.used : 0;
+  if (n < 0) {
+    if (s.p === p) await storage.put('t', { p, used: Math.max(0, used + n) }); // a refund; never below zero or into a new period
+    return { ok: true };
+  }
   if (used + n > limit) return { ok: false, retryAfter: Math.ceil((next - now) / 1000) };
   await storage.put('t', { p, used: used + n });
   return { ok: true };

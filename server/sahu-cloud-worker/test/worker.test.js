@@ -360,3 +360,32 @@ test('takeChars(): day resets at 00:00 UTC, month on the 1st (UTC)', async () =>
   assert.equal((await takeChars(storage, { n: 1, limit: 15, period: 'day' }, t0 + 1000)).retryAfter, 3599);
   assert.ok((await takeChars(storage, { n: 1, limit: 15, period: 'day' }, Date.UTC(2026, 10, 1))).ok);
 });
+
+test('tts: characters come back when ElevenLabs fails before any audio, or the global limit refuses', async () => {
+  ttsStatus = 401;
+  for (let i = 0; i < 5; i++) assert.equal((await say('x'.repeat(400))).status, 502); // 2,000 chars, none kept
+  ttsStatus = 'throw';
+  assert.equal((await say('x'.repeat(400))).status, 502);
+  ttsStatus = 200;
+  assert.equal((await say('x'.repeat(400))).status, 200);
+  assert.equal((await say('x'.repeat(400))).status, 200);
+  assert.equal((await say('x'.repeat(200))).status, 200); // device: exactly 1,000 used
+  assert.equal((await say('x')).status, 429);
+  // Global (1,500): 1,000 used. A second device is refused globally and keeps its own daily allowance.
+  const other = '00000000-0000-0000-0000-000000000000';
+  assert.equal((await say('x'.repeat(400), {}, other)).status, 200); // global 1,400
+  assert.equal((await say('x'.repeat(400), {}, other)).status, 429); // global refuses; device refunded
+  assert.equal((await say('x'.repeat(100), {}, other)).status, 200); // global exactly 1,500
+});
+
+test('takeChars(): a refund never goes below zero or into the next period', async () => {
+  const data = new Map();
+  const storage = { get: async (k) => data.get(k), put: async (k, v) => void data.set(k, v) };
+  const t0 = Date.UTC(2026, 9, 30, 12);
+  await takeChars(storage, { n: 10, limit: 15, period: 'day' }, t0);
+  await takeChars(storage, { n: -50, limit: 15, period: 'day' }, t0);
+  assert.equal(data.get('t').used, 0);
+  await takeChars(storage, { n: 10, limit: 15, period: 'day' }, t0);
+  await takeChars(storage, { n: -10, limit: 15, period: 'day' }, Date.UTC(2026, 9, 31, 1)); // after midnight
+  assert.equal(data.get('t').used, 10);
+});

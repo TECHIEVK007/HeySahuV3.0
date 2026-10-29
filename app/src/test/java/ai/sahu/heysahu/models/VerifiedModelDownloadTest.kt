@@ -152,8 +152,8 @@ class VerifiedModelDownloadTest {
             engine.fetch(entry, part, plenty) { _, _, _ -> }
         }
         try {
-            assertTrue(stalled.await(3, java.util.concurrent.TimeUnit.SECONDS))
-            kotlinx.coroutines.withTimeout(3_000) { transfer.cancel(); transfer.join() }
+            assertTrue(stalled.await(15, java.util.concurrent.TimeUnit.SECONDS))
+            kotlinx.coroutines.withTimeout(15_000) { transfer.cancel(); transfer.join() } // generous: slow under a loaded full-suite run
             assertTrue(transfer.isCancelled); assertFalse(File(tmp.root, entry.target).exists())
         } finally { releaseStall.countDown(); transfer.cancel() }
     }

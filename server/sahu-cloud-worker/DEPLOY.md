@@ -30,8 +30,8 @@ your OpenRouter key, which never leaves the Worker.
   the credits) and streams back raw `pcm_22050` (16-bit mono), which the app plays without decoding. Limits, in
   characters: `DEVICE_TTS_DAILY_CHARS` (1,000 per device per UTC day) and `GLOBAL_TTS_MONTHLY_CHARS` (18,000 for everyone
   per UTC calendar month, sized for the ElevenLabs free plan's 10,000 credits at half credits per character). Over either:
-  429 `{"error":"tts_limit"}`. ElevenLabs errors: 502. Characters count when the request is accepted, even if ElevenLabs
-  then fails. Without the `ELEVENLABS_API_KEY` secret, `/v1/tts` returns 500 and the app uses its offline voice. Logs:
+  429 `{"error":"tts_limit"}`. ElevenLabs errors: 502. Characters are taken when the request is accepted and given back
+  if no audio comes (ElevenLabs error, no connection, or the global limit refusing after the device counter took them). Without the `ELEVENLABS_API_KEY` secret, `/v1/tts` returns 500 and the app uses its offline voice. Logs:
   `device`, `tts`, `chars` (a count), `status`, `ms`, and ElevenLabs' error text on failure. Never the text.
 - **Identity:** the app sends the app token (`X-Sahu-Token`) and a random install ID (`X-Sahu-Device`, up to 64 of
   `A-Z a-z 0-9 . _ -`). Without an `APP_TOKEN` secret the Worker refuses every request. The token ships inside the
