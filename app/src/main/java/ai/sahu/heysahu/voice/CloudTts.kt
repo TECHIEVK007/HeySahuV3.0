@@ -19,7 +19,7 @@ import kotlin.math.sqrt
 
 /**
  * Premium cloud voice (ElevenLabs via Sahu Cloud's /v1/tts). Each sentence streams back as 16-bit PCM into one
- * AudioTrack; the mouth follows the PCM level. If a sentence fails (429, no audio within 3 s, no network), that
+ * AudioTrack; the mouth follows the PCM level. If a sentence fails (429, no audio within 5 s, no network), that
  * sentence and the rest of the reply go to [offline], silently. Same session scheme as [SherpaTts].
  */
 class CloudTts(
@@ -285,7 +285,7 @@ class CloudTts(
         /** The Worker asks ElevenLabs for pcm_22050: 16-bit little-endian mono. */
         const val SAMPLE_RATE = 22_050
         /** Connect, and between reads: a slower cloud answer goes to the offline voice instead. */
-        const val TIMEOUT_MS = 3_000
+        const val TIMEOUT_MS = 5_000
 
         /** Premium voice only when the user turned it on, this build has Sahu Cloud, and the phone is online. */
         fun useCloud(premiumVoice: Boolean, builtInUrl: String, online: Boolean) = premiumVoice && builtInUrl.isNotBlank() && online
