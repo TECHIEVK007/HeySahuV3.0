@@ -1,6 +1,7 @@
 package ai.sahu.heysahu.core
 
 import ai.sahu.heysahu.brain.BrainHelp
+import ai.sahu.heysahu.tools.ConfirmCard
 import ai.sahu.heysahu.voice.VoiceConfig
 import ai.sahu.heysahu.wake.WakeDetection
 import androidx.lifecycle.ViewModel
@@ -11,6 +12,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+
+/** A runtime permission a tool needs; the UI explains [why] and asks. */
+data class PermissionAsk(val permission: String, val why: String)
 
 sealed interface SahuState {
     data object Idle : SahuState
@@ -40,6 +44,9 @@ object SahuBus {
     val speakLevel = MutableStateFlow<Float?>(null)
     /** Voice engine used for the last reply, for the debug menu. */
     val ttsName = MutableStateFlow("—")
+    /** HIGH-risk action waiting for yes / no. */
+    val confirmCard = MutableStateFlow<ConfirmCard?>(null)
+    val permissionAsk = MutableStateFlow<PermissionAsk?>(null)
 
     fun set(s: SahuState) {
         state.value = s
@@ -62,6 +69,13 @@ class SahuViewModel : ViewModel() {
     val brainHelp: StateFlow<BrainHelp?> = SahuBus.brainHelp.asStateFlow()
     val speakLevel: StateFlow<Float?> = SahuBus.speakLevel.asStateFlow()
     val ttsName: StateFlow<String> = SahuBus.ttsName.asStateFlow()
+    val confirmCard: StateFlow<ConfirmCard?> = SahuBus.confirmCard.asStateFlow()
+    val permissionAsk: StateFlow<PermissionAsk?> = SahuBus.permissionAsk.asStateFlow()
+
+    fun dismissPermissionAsk(granted: Boolean) {
+        SahuBus.permissionAsk.value = null
+        if (granted) SahuBus.notice.value = "Allowed \u00b7 say it again"
+    }
 
     fun dismissBrainHelp() {
         SahuBus.brainHelp.value = null

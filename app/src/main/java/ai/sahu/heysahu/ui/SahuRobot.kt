@@ -7,7 +7,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.Composable
@@ -30,7 +29,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -42,6 +47,10 @@ import kotlin.random.Random
 // The blank visor inside sahu_robot.webp, as fractions of the 1024 px image (measured from the PNG).
 private val VISOR = Rect(left = 0.267f, top = 0.175f, right = 0.730f, bottom = 0.477f)
 private const val FLOAT_PERIOD_S = 3f
+/** Head/body boundary (fraction of the image height), just above the neck collar. Head crop = HEAD_RECT. */
+private const val NECK = 0.528f
+/** The head as the launcher/splash icons crop it (design/tools/make_icons.py HEAD), as fractions of the image. */
+internal val HEAD_RECT = Rect(left = 165f / 1024, top = 66f / 1024, right = 855f / 1024, bottom = 548f / 1024)
 
 /**
  * The robot with a Compose-drawn face, floating over a state-colored glow. Square; size it with [modifier].
@@ -58,7 +67,9 @@ fun SahuRobot(
     modifier: Modifier = Modifier,
     faceAlpha: Float = 1f,
     blinkOverride: Float? = null,
+    bodyAlpha: Float = 1f,
 ) {
+    val image = ImageBitmap.imageResource(R.drawable.sahu_robot)
     val reduceMotion = rememberReduceMotion()
     val glow by animateColorAsState(state.glowColor, tween(700), label = "glow")
     // Expressions cross-fade by weight, so state changes morph instead of snapping.
@@ -95,7 +106,7 @@ fun SahuRobot(
     val bob = { sin(time * 2f * PI.toFloat() / FLOAT_PERIOD_S) } // -1..1
 
     Box(modifier.aspectRatio(1f)) {
-        Canvas(Modifier.matchParentSize()) {
+        Canvas(Modifier.matchParentSize().graphicsLayer { alpha = bodyAlpha }) {
             // Faint halo behind the robot, as in the mockup.
             drawCircle(
                 Brush.radialGradient(listOf(Color.White.copy(alpha = 0.05f), Color.Transparent), center, size.minDimension * 0.5f),
@@ -116,7 +127,13 @@ fun SahuRobot(
             }
         }
         Box(Modifier.matchParentSize().graphicsLayer { translationY = bob() * floatPx }) {
-            Image(painterResource(R.drawable.sahu_robot), contentDescription = "Sahu", modifier = Modifier.matchParentSize())
+            // Head and body drawn separately so the intro can show the head alone (matching the splash icon).
+            Canvas(Modifier.matchParentSize().semantics { contentDescription = "Sahu" }) {
+                val dst = IntSize(size.width.toInt(), size.height.toInt())
+                val neck = size.height * NECK
+                clipRect(bottom = neck) { drawImage(image, dstSize = dst, filterQuality = FilterQuality.High) }
+                if (bodyAlpha > 0.01f) clipRect(top = neck) { drawImage(image, dstSize = dst, alpha = bodyAlpha, filterQuality = FilterQuality.High) }
+            }
             Canvas(Modifier.matchParentSize()) {
                 val v = Rect(VISOR.left * size.width, VISOR.top * size.height, VISOR.right * size.width, VISOR.bottom * size.height)
                 val mouthOpen = if (speakLevel != null) {

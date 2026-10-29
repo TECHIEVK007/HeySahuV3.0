@@ -1,6 +1,14 @@
 package ai.sahu.heysahu.voice
 
 import ai.sahu.heysahu.brain.BrainException
+import ai.sahu.heysahu.brain.BrainOut
+import ai.sahu.heysahu.brain.ToolSpec
+import ai.sahu.heysahu.core.PermissionAsk
+import ai.sahu.heysahu.tools.ActionAgent
+import ai.sahu.heysahu.tools.ActionUi
+import ai.sahu.heysahu.tools.Actions
+import ai.sahu.heysahu.tools.ConfirmCard
+import ai.sahu.heysahu.tools.ToolCall
 import ai.sahu.heysahu.brain.Brains
 import ai.sahu.heysahu.brain.SentenceSplitter
 import ai.sahu.heysahu.brain.Turn
@@ -24,6 +32,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -67,9 +76,28 @@ class VoicePipeline(
     private val speaker = VoiceModels.tts(context) // process-wide; stopped, never shut down, per pipeline
     private val store = MemoryStore.get(context)
     private val memory = MemoryAgent.get(context)
+    private val actions = Actions.agent(context)
+    private val toolSpecs = Actions.registry(context).tools.map { t ->
+        ToolSpec(t.name, t.description, t.parameters.map { Triple(it.name, it.description, it.required) })
+    }
+    private val ui = object : ActionUi {
+        override suspend fun say(text: String): String? = speak(flowOf(text)).end.await()
+        override fun showCard(card: ConfirmCard?) { SahuBus.confirmCard.value = card }
+        override fun askPermission(permission: String, why: String) { SahuBus.permissionAsk.value = PermissionAsk(permission, why) }
+    }
 
     /** True between turns (nothing being heard, thought about or said). */
     val isWaiting get() = mode == Mode.WAITING && !talkRequested
+
+    /** Main thread, from the confirm card: answer the pending yes/no question as if it had been spoken. */
+    fun answer(yes: Boolean) {
+        val t = synchronized(modeLock) {
+            mode = Mode.BUSY
+            turn.incrementAndGet() // drops any listening already in progress for the answer
+        }
+        talkRequested = false
+        respond(if (yes) "yes" else "no", t)
+    }
 
     /** Main thread. Start a turn now without a wake word, or cancel the turn in progress. */
     fun talk() {
@@ -186,6 +214,7 @@ class VoicePipeline(
                                 Log.i(TAG, "no speech within ${VoiceConfig.NO_SPEECH_TIMEOUT_MS} ms of $trigger")
                                 onMain(t) {
                                     memory.clearPending() // an unanswered question means no
+                                    actions.clearPending(ui)
                                     endTurn(notice = "Didn’t catch that")
                                 }
                             }
@@ -222,7 +251,8 @@ class VoicePipeline(
         turnJob = scope.launch {
             val brain = Brains.get(context)
             try {
-                // Memory commands and answers to Sahu's questions never reach the LLM.
+                // Answers to Sahu's questions, memory commands and rule-matched actions never reach the LLM.
+                actions.answerPending(text, ui)?.let { return@launch finishAction(text, it) }
                 memory.handle(text)?.let { r ->
                     val said = speak(flowOf(r.speech))
                     store.saveTurn(text, said.text)
@@ -230,9 +260,24 @@ class VoicePipeline(
                     return@launch
                 }
 
+                actions.handleRules(text, ui)?.let { return@launch finishAction(text, it) }
+
                 val facts = store.search(text, 5)
                 store.markUsed(facts)
-                val said = speak(brain.reply(Brains.history.toList(), text, facts.map { it.text }))
+                var call: BrainOut.Call? = null
+                val said = speak(
+                    brain.reply(Brains.history.toList(), text, facts.map { it.text }, toolSpecs).transformWhile { out ->
+                        when (out) {
+                            is BrainOut.Text -> { emit(out.text); true }
+                            is BrainOut.Call -> { call = out; false } // stop generating; run it under the risk rules
+                        }
+                    }
+                )
+                call?.let { c ->
+                    if (said.text.isEmpty()) speaker.stop() else if (!finishSpeaking(said)) return@launch
+                    val o = actions.run(ToolCall(c.name, c.args), ui)
+                    return@launch finishAction(text, o.copy(spoken = listOf(said.text, o.spoken).filter { it.isNotEmpty() }.joinToString(" ")))
+                }
                 if (said.text.isEmpty()) {
                     speaker.stop()
                     return@launch endTurn(notice = "No reply")
@@ -261,6 +306,18 @@ class VoicePipeline(
                 delay(VoiceConfig.ERROR_SHOW_MS)
                 endTurn()
             }
+        }
+    }
+
+    private suspend fun finishAction(userText: String, o: ActionAgent.Outcome) {
+        store.saveTurn(userText, o.spoken)
+        if (o.ttsError != null) {
+            Log.w(TAG, "tts: ${o.ttsError}")
+            SahuBus.set(SahuState.Error(o.ttsError))
+            delay(VoiceConfig.ERROR_SHOW_MS)
+            endTurn()
+        } else {
+            endTurn(listenAgain = o.listenForAnswer)
         }
     }
 
@@ -307,6 +364,7 @@ class VoicePipeline(
         Brains.get(context).cancel()
         speaker.stop()
         memory.clearPending()
+        actions.clearPending(ui)
         endTurn()
     }
 

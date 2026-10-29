@@ -8,12 +8,26 @@ import kotlinx.coroutines.flow.Flow
 
 data class Turn(val user: String, val assistant: String)
 
+/** What the brain streams: reply text, or a request to run a tool (function calling). */
+sealed interface BrainOut {
+    data class Text(val text: String) : BrainOut
+    data class Call(val name: String, val args: Map<String, String>) : BrainOut
+}
+
+/** A tool the model may call. [params]: (name, description, required). */
+data class ToolSpec(val name: String, val description: String, val params: List<Triple<String, String, Boolean>>)
+
 interface Brain {
     /**
-     * Streams reply text chunks. [history] = earlier completed turns, oldest first; [facts] = remembered facts to put
-     * in the system prompt. Throws [BrainException] if it can't answer.
+     * Streams reply text chunks, or a tool call. [history] = earlier completed turns, oldest first; [facts] =
+     * remembered facts for the system prompt; [tools] = functions the model may call. Throws [BrainException].
      */
-    suspend fun reply(history: List<Turn>, userText: String, facts: List<String> = emptyList()): Flow<String>
+    suspend fun reply(
+        history: List<Turn>,
+        userText: String,
+        facts: List<String> = emptyList(),
+        tools: List<ToolSpec> = emptyList(),
+    ): Flow<BrainOut>
 
     /** One-shot answer to [prompt] under [system], outside the chat (no history kept). Null if unsupported. */
     suspend fun complete(system: String, prompt: String): String? = null
@@ -23,6 +37,9 @@ interface Brain {
 
     /** Optional: load heavy resources ahead of the first reply. Blocking; call off the main thread. */
     fun preload() {}
+
+    /** Optional: free heavy resources; the next reply loads them again. Blocking; call off the main thread. */
+    fun unload() {}
 }
 
 /** Shown in the dialog when the user has to do something (e.g. push the model file). */
@@ -62,7 +79,7 @@ object Brains {
 
 /** HYBRID / COMMAND_ONLY until the cloud brain lands (Step 9). */
 private object CloudComingSoonBrain : Brain {
-    override suspend fun reply(history: List<Turn>, userText: String, facts: List<String>): Flow<String> =
+    override suspend fun reply(history: List<Turn>, userText: String, facts: List<String>, tools: List<ToolSpec>): Flow<BrainOut> =
         throw BrainException("Cloud brain coming soon")
 
     override fun cancel() = Unit

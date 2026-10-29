@@ -1,6 +1,7 @@
 package ai.sahu.heysahu.service
 
 import ai.sahu.heysahu.R
+import ai.sahu.heysahu.core.AppState
 import ai.sahu.heysahu.core.SahuBus
 import ai.sahu.heysahu.core.SahuState
 import ai.sahu.heysahu.voice.VoicePipeline
@@ -37,8 +38,14 @@ class WakeService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_ANSWER -> {
+                val p = pipeline
+                if (p != null) p.answer(intent.getBooleanExtra(EXTRA_YES, false)) else SahuBus.confirmCard.value = null
+                return START_NOT_STICKY
+            }
             ACTION_WAKE_OFF -> {
                 SahuBus.wakeRunning.value = false
+                AppState.reschedule()
                 val p = pipeline
                 if (p == null || p.isWaiting) stopSelf() else p.wakeEnabled = false // finish the current turn first
                 return START_NOT_STICKY
@@ -74,6 +81,7 @@ class WakeService : Service() {
             ACTION_WAKE_ON -> {
                 p.wakeEnabled = true
                 SahuBus.wakeRunning.value = true
+                AppState.reschedule()
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
             }
             ACTION_TALK -> p.talk()
@@ -86,6 +94,8 @@ class WakeService : Service() {
         pipeline?.stop()
         pipeline = null
         SahuBus.wakeRunning.value = false
+        SahuBus.confirmCard.value = null
+        AppState.reschedule()
         SahuBus.amplitude.value = 0f
         if (SahuBus.state.value !is SahuState.Error) SahuBus.set(SahuState.Idle)
         super.onDestroy()
@@ -129,6 +139,12 @@ class WakeService : Service() {
         private const val ACTION_TALK = "ai.sahu.heysahu.TALK"
         private const val ACTION_WAKE_ON = "ai.sahu.heysahu.WAKE_ON"
         private const val ACTION_WAKE_OFF = "ai.sahu.heysahu.WAKE_OFF"
+        private const val ACTION_ANSWER = "ai.sahu.heysahu.ANSWER"
+        private const val EXTRA_YES = "yes"
+
+        /** Yes/No tapped on the confirm card. The service is running whenever a card is shown. */
+        fun answer(context: Context, yes: Boolean) =
+            context.startService(Intent(context, WakeService::class.java).setAction(ACTION_ANSWER).putExtra(EXTRA_YES, yes))
 
         /** Start one spoken turn now. Call only from visible UI (Android 14+ mic FGS rule). */
         fun talk(context: Context) = ContextCompat.startForegroundService(context, Intent(context, WakeService::class.java).setAction(ACTION_TALK))

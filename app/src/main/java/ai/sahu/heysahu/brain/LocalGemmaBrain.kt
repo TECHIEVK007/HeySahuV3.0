@@ -10,6 +10,10 @@ import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.OpenApiTool
+import com.google.ai.edge.litertlm.tool
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
@@ -28,7 +32,12 @@ class LocalGemmaBrain(private val context: Context) : Brain {
     private val inConversation = mutableListOf<Turn>()
     /** Facts in [conversation]'s system prompt. */
     private var factsInPrompt = emptyList<String>()
+    /** Tool names declared in [conversation]. */
+    private var toolsInConversation = emptyList<String>()
+    /** Cleared if the model/runtime rejects tool declarations; we then chat without function calling. */
+    @Volatile private var toolsSupported = true
     @Volatile private var dirty = false
+    private var unloaded = false
 
     private val modelFile: File get() = File(context.getExternalFilesDir("models"), MODEL_FILE)
 
@@ -36,26 +45,35 @@ class LocalGemmaBrain(private val context: Context) : Brain {
         synchronized(lock) { ensureEngine() }
     }
 
-    override suspend fun reply(history: List<Turn>, userText: String, facts: List<String>): Flow<String> {
+    override suspend fun reply(history: List<Turn>, userText: String, facts: List<String>, tools: List<ToolSpec>): Flow<BrainOut> {
         val conv = withContext(Dispatchers.IO) {
-            synchronized(lock) { conversationFor(ensureEngine(), history, facts) }
+            synchronized(lock) { conversationFor(ensureEngine(), history, facts, tools) }
         }
         val start = SystemClock.elapsedRealtime()
         var firstAt = 0L
         var chunks = 0
         val text = StringBuilder()
         return conv.sendMessageAsync(Message.user(userText))
-            .map { it.toString() }
+            .map { m ->
+                val call = m.toolCalls.firstOrNull()
+                if (call != null) {
+                    Log.i(TAG, "tool call: ${call.name} ${call.arguments}")
+                    dirty = true // the conversation now ends in an unanswered tool call; rebuild next turn
+                    BrainOut.Call(call.name, call.arguments.mapValues { it.value.toString() })
+                } else {
+                    BrainOut.Text(m.toString())
+                }
+            }
             .onEach {
                 if (firstAt == 0L) {
                     firstAt = SystemClock.elapsedRealtime()
                     Log.i(TAG, "time to first token ${firstAt - start} ms")
                 }
                 chunks++
-                text.append(it)
+                if (it is BrainOut.Text) text.append(it.text)
             }
             .onCompletion { cause ->
-                if (cause == null) {
+                if (cause == null && !dirty) {
                     val secs = (SystemClock.elapsedRealtime() - firstAt).coerceAtLeast(1) / 1000.0
                     // Stream chunks are ~1 token each; LiteRT-LM's own counters need benchmark mode.
                     Log.i(TAG, "decode: $chunks chunks in %.2f s ≈ %.1f tokens/s".format(secs, chunks / secs))
@@ -93,6 +111,20 @@ class LocalGemmaBrain(private val context: Context) : Brain {
         }
     }
 
+    override fun unload() {
+        synchronized(lock) {
+            val e = engine ?: return
+            runCatching { conversation?.close() }
+            runCatching { e.close() }
+            conversation = null
+            engine = null
+            inConversation.clear()
+            dirty = false
+            unloaded = true
+            Log.i(TAG, "model unloaded")
+        }
+    }
+
     override fun cancel() {
         dirty = true
         conversation?.cancelProcess()
@@ -103,6 +135,7 @@ class LocalGemmaBrain(private val context: Context) : Brain {
         val file = modelFile
         if (!file.exists()) throw BrainException("Brain model missing", missingModelHelp(file))
         val t0 = SystemClock.elapsedRealtime()
+        if (unloaded) Log.i(TAG, "reloading model after idle unload")
         val (e, backend) = try {
             init(file, Backend.GPU()) to "GPU"
         } catch (t: Throwable) { // no OpenCL / unsupported GPU / driver issue
@@ -115,6 +148,7 @@ class LocalGemmaBrain(private val context: Context) : Brain {
         }
         Log.i(TAG, "model loaded on $backend in ${SystemClock.elapsedRealtime() - t0} ms (${file.length() / 1_000_000} MB)")
         engine = e
+        unloaded = false
         return e
     }
 
@@ -134,21 +168,32 @@ class LocalGemmaBrain(private val context: Context) : Brain {
      * from the last [MAX_TURNS] with [facts] in the system prompt. Most turns match no new facts, so the KV cache
      * usually survives.
      */
-    private fun conversationFor(engine: Engine, history: List<Turn>, facts: List<String>): Conversation {
+    private fun conversationFor(engine: Engine, history: List<Turn>, facts: List<String>, tools: List<ToolSpec>): Conversation {
         val live = conversation
-        val inSync = !dirty && inConversation.lastOrNull() == history.lastOrNull() && factsInPrompt.containsAll(facts)
+        val toolNames = if (toolsSupported) tools.map { it.name } else emptyList()
+        val inSync = !dirty && inConversation.lastOrNull() == history.lastOrNull() && factsInPrompt.containsAll(facts) &&
+            toolsInConversation == toolNames
         if (live != null && inSync && inConversation.size < REBUILD_AT) return live
 
         runCatching { live?.close() }
         inConversation.clear()
         inConversation += history.takeLast(MAX_TURNS)
-        val conv = engine.createConversation(
-            ConversationConfig(
-                systemInstruction = Contents.of(Persona.system(facts)),
-                initialMessages = inConversation.flatMap { listOf(Message.user(it.user), Message.model(it.assistant)) },
-                maxOutputToken = MAX_OUTPUT_TOKENS,
-            )
+        fun config(withTools: Boolean) = ConversationConfig(
+            systemInstruction = Contents.of(Persona.system(facts)),
+            initialMessages = inConversation.flatMap { listOf(Message.user(it.user), Message.model(it.assistant)) },
+            tools = if (withTools) tools.map { tool(OpenApiSpec(it)) } else emptyList(),
+            automaticToolCalling = false, // we run tools ourselves, under the risk rules
+            maxOutputToken = MAX_OUTPUT_TOKENS,
         )
+        val conv = try {
+            engine.createConversation(config(toolNames.isNotEmpty()))
+        } catch (t: Throwable) {
+            if (toolNames.isEmpty()) throw t
+            Log.w(TAG, "tool declarations rejected; continuing without function calling", t)
+            toolsSupported = false
+            engine.createConversation(config(false))
+        }
+        toolsInConversation = if (toolsSupported) toolNames else emptyList()
         Log.i(TAG, "new conversation with ${inConversation.size} past turns, ${facts.size} facts")
         factsInPrompt = facts
         conversation = conv
@@ -176,4 +221,23 @@ class LocalGemmaBrain(private val context: Context) : Brain {
         /** 1–3 spoken sentences; also stops a runaway reply. */
         const val MAX_OUTPUT_TOKENS = 160
     }
+}
+
+/** A [ToolSpec] as LiteRT-LM's OpenAPI-style function description. Never executed here (automaticToolCalling = false). */
+private class OpenApiSpec(private val spec: ToolSpec) : OpenApiTool {
+    override fun getToolDescriptionJsonString(): String = JSONObject()
+        .put("name", spec.name)
+        .put("description", spec.description)
+        .put(
+            "parameters",
+            JSONObject()
+                .put("type", "object")
+                .put("properties", JSONObject().apply {
+                    spec.params.forEach { (n, d, _) -> put(n, JSONObject().put("type", "string").put("description", d)) }
+                })
+                .put("required", JSONArray(spec.params.filter { it.third }.map { it.first })),
+        )
+        .toString()
+
+    override fun execute(paramsJsonString: String): String = """{"error":"run by the app, not the model"}"""
 }

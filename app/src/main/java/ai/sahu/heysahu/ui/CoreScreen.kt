@@ -3,6 +3,7 @@ package ai.sahu.heysahu.ui
 import ai.sahu.heysahu.BuildConfig
 import ai.sahu.heysahu.R
 import ai.sahu.heysahu.brain.BrainHelp
+import ai.sahu.heysahu.tools.ConfirmCard
 import android.content.ClipData
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
@@ -108,6 +109,8 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
     val wordPulse by vm.wordPulse.collectAsStateWithLifecycle()
     val speakLevel by vm.speakLevel.collectAsStateWithLifecycle()
     val ttsName by vm.ttsName.collectAsStateWithLifecycle()
+    val confirmCard by vm.confirmCard.collectAsStateWithLifecycle()
+    val permissionAsk by vm.permissionAsk.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val profile = remember { if (BuildConfig.DEBUG) DeviceProfile.read(context) else null }
     // What to do once the mic permission is granted; non-null shows the permission screen.
@@ -128,6 +131,8 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
             }
             CoreContent(
             state, caption, amplitude, profile, wakeRunning, lastWake, notice, wordPulse, speakLevel, ttsName, tab,
+            confirmCard = confirmCard,
+            onConfirm = { yes -> WakeService.answer(context, yes) },
             onTab = { tab = it },
             onTalk = { withMic { WakeService.talk(context) } },
             onToggleWake = {
@@ -139,6 +144,7 @@ fun CoreScreen(vm: SahuViewModel = viewModel()) {
         if (showIntro) return@MaterialTheme
         val brainHelp by vm.brainHelp.collectAsStateWithLifecycle()
         brainHelp?.let { BrainHelpDialog(it, onDismiss = vm::dismissBrainHelp) }
+        permissionAsk?.let { PermissionAskDialog(it, onDone = vm::dismissPermissionAsk) }
         pendingMicAction?.let { action ->
             PermissionScreen(
                 onGranted = { pendingMicAction = null; action() },
@@ -258,6 +264,8 @@ fun CoreContent(
     tab: Tab,
     onTab: (Tab) -> Unit,
     onTalk: () -> Unit,
+    confirmCard: ConfirmCard? = null,
+    onConfirm: (Boolean) -> Unit = {},
     onToggleWake: () -> Unit,
     onDebugCycle: () -> Unit,
 ) {
@@ -265,7 +273,13 @@ fun CoreContent(
         Column(Modifier.weight(1f).statusBarsPadding()) {
             TopBar(profile, lastWake, ttsName, onDebugCycle)
             when (tab) {
-                Tab.Home -> HomeContent(state, caption, amplitude, wakeRunning, notice, wordPulse, speakLevel, onTalk, onToggleWake)
+                Tab.Home -> Box(Modifier.weight(1f)) {
+                    HomeContent(state, caption, amplitude, wakeRunning, notice, wordPulse, speakLevel, onTalk, onToggleWake)
+                    // Over the cards + mic row; the robot stays visible above it.
+                    confirmCard?.let {
+                        ConfirmCardView(it, onConfirm, Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 16.dp))
+                    }
+                }
                 Tab.Chats -> ChatsScreen()
                 Tab.You -> MemoryScreen()
             }
