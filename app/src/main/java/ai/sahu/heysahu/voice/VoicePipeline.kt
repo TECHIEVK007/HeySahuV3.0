@@ -96,8 +96,6 @@ class VoicePipeline(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var speakerInstance: TtsEngine? = null
     private val androidStt = AndroidSttEngine(context.applicationContext)
-    /** Android reported en-IN missing this session; Auto uses sherpa from then on. */
-    @Volatile private var languageMissing = false
     private val speaker: TtsEngine get() = speakerInstance ?: VoiceModels.tts(context).also { speakerInstance = it }
     private val store = MemoryStore.get(context)
     private val memory = MemoryAgent.get(context)
@@ -253,7 +251,7 @@ class VoicePipeline(
                             else -> VoiceConfig.FOLLOW_UP_LISTEN_MS
                         }
                         val p = prefs.state.value
-                        val stt = AndroidSttEngine.pick(context, p.speechEngine, p.googleOnlineStt, languageMissing)
+                        val stt = AndroidSttEngine.pick(context, p.speechEngine, p.googleOnlineStt, AndroidSttEngine.languageMissing)
                         SahuBus.sttName.value = stt.label
                         Log.i(TAG, "stt: ${stt.label}")
                         mode = Mode.ASR
@@ -282,7 +280,7 @@ class VoicePipeline(
                             onLevel = { SahuBus.amplitude.value = it },
                         )
                         if (step is AsrStep.Failed && step.languageMissing && p.speechEngine == SpeechEngine.AUTO) {
-                            languageMissing = true
+                            AndroidSttEngine.languageMissing = true
                             finishListening(step.copy(notice = "English (India) speech not installed · using offline speech"), t, listenKind, trigger)
                         } else finishListening(step, t, listenKind, trigger)
                     }

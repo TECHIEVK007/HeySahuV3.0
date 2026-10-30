@@ -161,7 +161,7 @@ fun MemoryScreen() {
             onDismissRequest = { confirmForgetAll = false },
             containerColor = CardBg,
             title = { Text("Forget everything?", color = TextPrimary) },
-            text = { Text("Sahu will delete all ${all?.size ?: 0} memories from this phone. This can't be undone.", color = TextSecondary) },
+            text = { Text("Sahu will delete ${(all?.size ?: 0).let { if (it == 1) "your 1 memory" else "all $it memories" }} from this phone. This can't be undone.", color = TextSecondary) },
             confirmButton = {
                 TextButton(onClick = {
                     action { store.forgetEverything() }

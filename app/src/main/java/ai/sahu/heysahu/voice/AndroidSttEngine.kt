@@ -56,10 +56,12 @@ class AndroidSttEngine(private val context: Context) {
     fun listen(kind: SttKind, noSpeechMs: Int, stillCurrent: () -> Boolean, onPartial: (String) -> Unit, onLevel: (Float) -> Unit): AsrStep {
         val result = LinkedBlockingQueue<AsrStep>()
         val heard = AtomicBoolean(false)
-        val readyAt = AtomicLong(SystemClock.elapsedRealtime())
+        val start = SystemClock.elapsedRealtime()
+        val readyAt = AtomicLong(0) // first onReadyForSpeech; the silence window counts from here
+        fun silentFor(now: Long) = now - (readyAt.get().takeIf { it > 0 } ?: start)
         var recognizer: SpeechRecognizer? = null // main thread only
         val listener = object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) { readyAt.set(SystemClock.elapsedRealtime()) }
+            override fun onReadyForSpeech(params: Bundle?) { readyAt.compareAndSet(0, SystemClock.elapsedRealtime()) }
             override fun onBeginningOfSpeech() { heard.set(true) }
             override fun onRmsChanged(rmsdB: Float) = onLevel(SttSelect.level(rmsdB))
             override fun onBufferReceived(buffer: ByteArray?) = Unit
@@ -88,10 +90,15 @@ class AndroidSttEngine(private val context: Context) {
         val hardStop = SystemClock.elapsedRealtime() + noSpeechMs + VoiceConfig.MAX_UTTERANCE_MS + 5_000
         try {
             while (true) {
-                result.poll(100, TimeUnit.MILLISECONDS)?.let { return it }
+                result.poll(100, TimeUnit.MILLISECONDS)?.let { step ->
+                    // Android gives up after its own ~5 s of silence; keep listening for the rest of our window (conversations wait 8 s).
+                    if (step == AsrStep.NoSpeech && !heard.get() && silentFor(SystemClock.elapsedRealtime()) < noSpeechMs - 1_000) {
+                        main.post { recognizer?.startListening(intent()) }
+                    } else return step
+                }
                 if (!stillCurrent()) return AsrStep.NoSpeech // the caller drops it: the turn is gone
                 val now = SystemClock.elapsedRealtime()
-                if (!heard.get() && now - readyAt.get() > noSpeechMs) return AsrStep.NoSpeech
+                if (!heard.get() && silentFor(now) > noSpeechMs) return AsrStep.NoSpeech
                 if (now > hardStop) return AsrStep.Failed("Didn’t catch that") // recognizer never answered
             }
         } finally {
@@ -119,6 +126,9 @@ class AndroidSttEngine(private val context: Context) {
     companion object {
         const val LANGUAGE = "en-IN"
 
+        /** Android said en-IN isn't installed; Auto uses sherpa until the app restarts or Download is tapped. Process-wide: each tap builds a new pipeline. */
+        @Volatile var languageMissing = false
+
         fun pick(context: Context, choice: SpeechEngine, allowOnline: Boolean, languageMissing: Boolean): SttKind = SttSelect.pick(
             choice,
             onDevice = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context),
@@ -127,8 +137,25 @@ class AndroidSttEngine(private val context: Context) {
             languageMissing = languageMissing,
         )
 
+        /**
+         * Main thread. Android 13+: asks the on-device recognizer itself to fetch en-IN (its pack is separate from the
+         * Google app's language screen). Older phones: opens the language-pack screens. False if nothing could be started.
+         */
+        fun downloadLanguage(context: Context): Boolean {
+            languageMissing = false // try Android again on the next turn
+            if (Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+                try {
+                    val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                    r.triggerModelDownload(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE, LANGUAGE))
+                    Handler(Looper.getMainLooper()).postDelayed({ r.destroy() }, 10_000) // let the service take the request before unbinding
+                    return true
+                } catch (_: Exception) { } // fall through to the screens
+            }
+            return openLanguagePacks(context)
+        }
+
         /** Opens Google's offline speech language packs, else the system voice input settings. False if neither exists. */
-        fun openLanguagePacks(context: Context): Boolean = listOf(
+        private fun openLanguagePacks(context: Context): Boolean = listOf(
             Intent().setClassName("com.google.android.googlequicksearchbox", "com.google.android.voicesearch.greco3.languagepack.InstallActivity"),
             Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS),
         ).any { i ->

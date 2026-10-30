@@ -36,6 +36,7 @@ class AndroidTts(
         var finished = false
         var ended = false
         val pending = HashMap<String, Int>() // utterance id → text length, for the watchdog
+        val early = ArrayList<String>() // sentences that arrived before the engine finished starting
     }
 
     init {
@@ -46,6 +47,7 @@ class AndroidTts(
             tts.setSpeechRate(VoiceConfig.TTS_SPEED)
             tts.setPitch(VoiceConfig.TTS_PITCH)
             main.post(onReady)
+            main.post { session?.let(::flushEarly) }
         }
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) = event(utteranceId) { s ->
@@ -79,10 +81,31 @@ class AndroidTts(
     override fun enqueue(text: String) {
         val s = session ?: return
         when (ready) {
-            null -> return end(s, "Voice still starting")
+            null -> {
+                // The first reply after launch can arrive before onInit: hold it, but don't wait forever.
+                if (s.early.isEmpty()) main.postAtTime({ if (ready == null) end(s, "Voice still starting") }, WATCHDOG, SystemClock.uptimeMillis() + START_TIMEOUT_MS)
+                s.early += text
+                return
+            }
             false -> return end(s, "No English TTS voice")
             true -> Unit
         }
+        speak(s, text)
+    }
+
+    /** Main thread, once the engine is up: speak what [enqueue] held back. */
+    private fun flushEarly(s: Session) {
+        if (s.ended || s.early.isEmpty()) return
+        main.removeCallbacksAndMessages(WATCHDOG)
+        if (ready != true) return end(s, "No English TTS voice")
+        tts.setSpeechRate(speed())
+        val texts = s.early.toList()
+        s.early.clear()
+        texts.forEach { if (!s.ended) speak(s, it) }
+        if (s.finished && s.done == s.queued && !s.ended) end(s, null)
+    }
+
+    private fun speak(s: Session, text: String) {
         val id = "${s.id}-${s.queued++}"
         s.pending[id] = text.length
         if (tts.speak(text, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) end(s, "Voice output failed") else armWatchdog(s)
@@ -91,7 +114,7 @@ class AndroidTts(
     override fun finish() {
         val s = session ?: return
         s.finished = true
-        if (s.done == s.queued) end(s, null)
+        if (s.done == s.queued && s.early.isEmpty()) end(s, null)
     }
 
     override fun stop() {
@@ -146,6 +169,7 @@ class AndroidTts(
     companion object {
         private const val TAG = "SahuVoice"
         private val WATCHDOG = Any()
+        private const val START_TIMEOUT_MS = 5_000L
         /** Google's en-IN female voices. Engines don't report gender, so other voices count only if named "female". */
         private val FEMALE_IN = listOf("en-in-x-ahp", "en-in-x-cxx", "en-in-x-ena", "en-in-language")
 

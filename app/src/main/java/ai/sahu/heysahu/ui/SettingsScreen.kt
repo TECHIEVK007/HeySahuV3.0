@@ -35,8 +35,6 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -143,31 +141,13 @@ fun SettingsScreen(onClose: () -> Unit) {
 
             Section("Conversation") {
                 val followUp by remember { SahuPrefs.get(context) }.followUp.collectAsState()
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Follow-up listening", color = TextPrimary, fontSize = 15.sp)
-                        Text("After Sahu speaks, keep listening for 5 seconds so you can reply without the wake word.", color = TextDim, fontSize = 12.sp)
-                    }
-                    Switch(
-                        checked = followUp,
-                        onCheckedChange = { SahuPrefs.get(context).setFollowUp(it) },
-                        colors = SwitchDefaults.colors(checkedTrackColor = Cyan, checkedThumbColor = Bg),
-                    )
+                SwitchRow("Follow-up listening", "After Sahu speaks, keep listening for 5 seconds so you can reply without the wake word.", followUp) {
+                    SahuPrefs.get(context).setFollowUp(it)
                 }
             }
 
             Section("Privacy") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Share memories with cloud", color = TextPrimary, fontSize = 15.sp)
-                        Text("Off: saved facts are omitted from the prompt. Your messages and recent chat history can still contain personal details.", color = TextDim, fontSize = 12.sp)
-                    }
-                    Switch(
-                        checked = prefs.shareMemories,
-                        onCheckedChange = settings::setShareMemories,
-                        colors = SwitchDefaults.colors(checkedTrackColor = Cyan, checkedThumbColor = Bg),
-                    )
-                }
+                SwitchRow("Share memories with cloud", "Off: saved facts are omitted from the prompt. Your messages and recent chat history can still contain personal details.", prefs.shareMemories, onChange = settings::setShareMemories)
                 Text(
                     "Audio never leaves this phone unless you turn on Google online speech recognition. A cloud brain only receives the text of your request, the recent conversation and Sahu's persona. Keys are encrypted with Android Keystore.",
                     color = TextDim, fontSize = 12.sp,

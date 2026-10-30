@@ -211,7 +211,7 @@ private fun MeetStep() {
     }
     Title("Hi, I'm Sahana — Sahu for short.")
     Body("I'm a voice companion that lives on your phone. I can chat, remember things you ask me to, and help with alarms, timers, calls and your day.")
-    Body("Your voice is processed on this phone. Audio is never sent anywhere; a cloud brain, when used, gets only text.")
+    Body("Your voice is processed on this phone. Audio is not sent anywhere unless you turn on Google online speech in Settings; a cloud brain, when used, gets only text.")
 }
 
 @Composable
@@ -287,7 +287,7 @@ private fun BrainStep(onCloudSetup: () -> Unit) {
     val settings = remember { ai.sahu.heysahu.brain.CloudSettings.get(context) }
     val cloud by settings.state.collectAsState()
     val configured = remember(cloud) { ai.sahu.heysahu.brain.CloudProvider.entries.filter { settings.config(it) != null } }
-    if (configured.isNotEmpty()) Body("Cloud settings saved: ${configured.joinToString()}. A network connection is required; the provider connection is checked when you chat.")
+    if (configured.isNotEmpty()) Body("Cloud settings saved: ${configured.joinToString { it.source.label }}. A network connection is required; the provider connection is checked when you chat.")
 }
 
 @Composable

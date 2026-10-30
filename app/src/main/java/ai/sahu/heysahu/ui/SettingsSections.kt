@@ -171,7 +171,7 @@ internal fun SpeechSection() {
             color = TextDim, fontSize = 12.sp,
         )
         OutlinedButton(
-            onClick = { if (!AndroidSttEngine.openLanguagePacks(context)) android.widget.Toast.makeText(context, "Speech language settings not found on this phone", android.widget.Toast.LENGTH_SHORT).show() },
+            onClick = { android.widget.Toast.makeText(context, if (AndroidSttEngine.downloadLanguage(context)) "English (India) speech download requested" else "Speech language settings not found on this phone", android.widget.Toast.LENGTH_SHORT).show() },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) { Text("Download English (India) offline speech", color = TextPrimary) }
         SwitchRow(
@@ -268,7 +268,7 @@ internal fun ModelRow(e: ModelCatalog.Entry) {
                     if (failed) w.outputData.getString(ModelDownloadWorker.KEY_ERROR) ?: "Download failed" else "About ${gb(e.downloadBytes)}",
                     color = if (failed) Red else TextSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { ModelManager.download(context, e) }) { Text(if (failed) "Retry" else if (w?.state == WorkInfo.State.CANCELLED) "Resume download" else "Download", color = Cyan) }
+                TextButton(onClick = { ModelManager.download(context, e) }) { Text(if (failed) "Retry" else if (w?.state == WorkInfo.State.CANCELLED && partial > 0) "Resume download" else "Download", color = Cyan) }
             }
         }
     }
